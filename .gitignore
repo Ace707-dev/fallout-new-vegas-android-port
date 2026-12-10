@@ -1,0 +1,12 @@
+/.work/
+/Skyrim_Android/
+*.apk
+*.dex
+*.dll
+*.exe
+*.spv
+*.bsa
+*.esm
+*.esp
+*.bik
+*.keystore

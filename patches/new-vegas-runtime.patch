@@ -1,0 +1,838 @@
+diff --git a/android/app/jni/dxvk/src/d3d9/d3d9_adapter.cpp b/android/app/jni/dxvk/src/d3d9/d3d9_adapter.cpp
+index 7f67839..8a60d0d 100644
+--- a/android/app/jni/dxvk/src/d3d9/d3d9_adapter.cpp
++++ b/android/app/jni/dxvk/src/d3d9/d3d9_adapter.cpp
+@@ -347,7 +347,6 @@ namespace dxvk {
+                                     | D3DPMISCCAPS_CULLCW
+                                     | D3DPMISCCAPS_CULLCCW
+                                     | D3DPMISCCAPS_COLORWRITEENABLE
+-                                    | D3DPMISCCAPS_CLIPPLANESCALEDPOINTS
+                                     | D3DPMISCCAPS_CLIPTLVERTS
+                                     | D3DPMISCCAPS_TSSARGTEMP
+                                     | D3DPMISCCAPS_BLENDOP
+@@ -541,7 +540,10 @@ namespace dxvk {
+     // Max Active Lights
+     pCaps->MaxActiveLights           = caps::MaxEnabledLights;
+     // Max User Clip Planes
+-    pCaps->MaxUserClipPlanes         = MaxClipPlanes;
++    const bool supportsClipDistance = m_adapter->features().core.features.shaderClipDistance;
++    pCaps->MaxUserClipPlanes         = supportsClipDistance ? MaxClipPlanes : 0;
++    if (supportsClipDistance)
++      pCaps->PrimitiveMiscCaps |= D3DPMISCCAPS_CLIPPLANESCALEDPOINTS;
+     // Max Vertex Blend Matrices
+     pCaps->MaxVertexBlendMatrices    = 4;
+     // Max Vertex Blend Matrix Index
+diff --git a/android/app/jni/dxvk/src/d3d9/d3d9_device.h b/android/app/jni/dxvk/src/d3d9/d3d9_device.h
+index 5726041..9f89e05 100644
+--- a/android/app/jni/dxvk/src/d3d9/d3d9_device.h
++++ b/android/app/jni/dxvk/src/d3d9/d3d9_device.h
+@@ -793,7 +793,8 @@ namespace dxvk {
+     }
+ 
+     inline bool IsClipPlaneEnabled() {
+-      return m_state.renderStates[D3DRS_CLIPPLANEENABLE] != 0;
++      return m_dxvkDevice->features().core.features.shaderClipDistance
++          && m_state.renderStates[D3DRS_CLIPPLANEENABLE] != 0;
+     }
+ 
+     void BindMultiSampleState();
+diff --git a/android/app/jni/dxvk/src/d3d9/d3d9_fixed_function.cpp b/android/app/jni/dxvk/src/d3d9/d3d9_fixed_function.cpp
+index e1f9b53..3783471 100644
+--- a/android/app/jni/dxvk/src/d3d9/d3d9_fixed_function.cpp
++++ b/android/app/jni/dxvk/src/d3d9/d3d9_fixed_function.cpp
+@@ -1436,9 +1436,6 @@ namespace dxvk {
+   void D3D9FFShaderCompiler::setupVS() {
+     setupRenderStateInfo();
+ 
+-    // VS Caps
+-    m_module.enableCapability(spv::CapabilityClipDistance);
+-
+     emitLightTypeDecl();
+     emitBaseBufferDecl();
+ 
+@@ -2135,6 +2132,7 @@ namespace dxvk {
+ 
+ 
+   void D3D9FFShaderCompiler::emitVsClipping(uint32_t vtx) {
++    m_module.enableCapability(spv::CapabilityClipDistance);
+     uint32_t worldPos = m_module.opMatrixTimesVector(m_vec4Type, m_vs.constants.inverseView, vtx);
+ 
+     uint32_t clipPlaneCountId = m_module.constu32(caps::MaxClipPlanes);
+diff --git a/android/app/jni/dxvk/src/dxso/dxso_compiler.cpp b/android/app/jni/dxvk/src/dxso/dxso_compiler.cpp
+index f785036..28f4780 100644
+--- a/android/app/jni/dxvk/src/dxso/dxso_compiler.cpp
++++ b/android/app/jni/dxvk/src/dxso/dxso_compiler.cpp
+@@ -419,8 +419,6 @@ namespace dxvk {
+ 
+ 
+   void DxsoCompiler::emitVsInit() {
+-    m_module.enableCapability(spv::CapabilityClipDistance);
+-
+     // Only VS needs this, because PS has
+     // non-indexable specialized output regs
+     this->emitDclOutputArray();
+@@ -3470,6 +3468,7 @@ void DxsoCompiler::emitControlFlowGenericLoop(
+ 
+ 
+   void DxsoCompiler::emitVsClipping() {
++    m_module.enableCapability(spv::CapabilityClipDistance);
+     uint32_t clipPlaneCountId = m_module.constu32(caps::MaxClipPlanes);
+     
+     uint32_t floatType = m_module.defFloatType(32);
+@@ -3755,7 +3754,8 @@ void DxsoCompiler::emitControlFlowGenericLoop(
+       m_vs.functionId, 0, nullptr);
+     this->emitLinkerOutputSetup();
+ 
+-    this->emitVsClipping();
++    if (m_moduleInfo.options.supportsClipDistance)
++      this->emitVsClipping();
+ 
+     this->emitFunctionEnd();
+   }
+@@ -3889,4 +3889,4 @@ void DxsoCompiler::emitControlFlowGenericLoop(
+       type.sclass);
+   }
+ 
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/jni/dxvk/src/dxso/dxso_options.cpp b/android/app/jni/dxvk/src/dxso/dxso_options.cpp
+index a06f25b..ba0bf49 100644
+--- a/android/app/jni/dxvk/src/dxso/dxso_options.cpp
++++ b/android/app/jni/dxvk/src/dxso/dxso_options.cpp
+@@ -14,6 +14,8 @@ namespace dxvk {
+     const DxvkDeviceFeatures& devFeatures = device->features();
+     const DxvkDeviceInfo& devInfo = adapter->devicePropertiesExt();
+ 
++    supportsClipDistance = devFeatures.core.features.shaderClipDistance;
++
+     useDemoteToHelperInvocation
+       = (devFeatures.extShaderDemoteToHelperInvocation.shaderDemoteToHelperInvocation);
+ 
+@@ -45,4 +47,4 @@ namespace dxvk {
+     alphaTestWiggleRoom = options.alphaTestWiggleRoom;
+   }
+ 
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/jni/dxvk/src/dxso/dxso_options.h b/android/app/jni/dxvk/src/dxso/dxso_options.h
+index 24ca426..bcdbe7d 100644
+--- a/android/app/jni/dxvk/src/dxso/dxso_options.h
++++ b/android/app/jni/dxvk/src/dxso/dxso_options.h
+@@ -19,6 +19,8 @@ namespace dxvk {
+     /// shader invocations if derivatives remain valid.
+     bool useSubgroupOpsForEarlyDiscard = false;
+ 
++    bool supportsClipDistance = false;
++
+     /// True:  Copy our constant set into UBO if we are relative indexing ever.
+     /// False: Copy our constant set into UBO if we are relative indexing at the start of a defined constant
+     /// Why?:  In theory, FXC should never generate code where this would be an issue.
+@@ -56,4 +58,4 @@ namespace dxvk {
+     bool alphaTestWiggleRoom;
+   };
+ 
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/jni/dxvk/src/dxvk/dxvk_graphics.cpp b/android/app/jni/dxvk/src/dxvk/dxvk_graphics.cpp
+index 028c3ce..f766a31 100644
+--- a/android/app/jni/dxvk/src/dxvk/dxvk_graphics.cpp
++++ b/android/app/jni/dxvk/src/dxvk/dxvk_graphics.cpp
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <mutex>
+ #include "../util/util_time.h"
+ 
+ #include "dxvk_device.h"
+@@ -177,6 +179,7 @@ namespace dxvk {
+       specData.set(getSpecId(i), state.sc.specConstants[i], 0u);
+     
+     VkSpecializationInfo specInfo = specData.getSpecInfo();
++
+     
+     auto vsm  = createShaderModule(m_shaders.vs,  state);
+     auto tcsm = createShaderModule(m_shaders.tcs, state);
+@@ -383,7 +386,8 @@ namespace dxvk {
+     VkGraphicsPipelineCreateInfo info;
+     info.sType                    = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+     info.pNext                    = nullptr;
+-    info.flags                    = 0;
++    const bool maliPipelineTest   = std::getenv("LB_MALI_PIPELINE_TEST") != nullptr;
++    info.flags                    = maliPipelineTest ? VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT : 0;
+     info.stageCount               = stages.size();
+     info.pStages                  = stages.data();
+     info.pVertexInputState        = &viInfo;
+@@ -411,12 +415,29 @@ namespace dxvk {
+       t0 = dxvk::high_resolution_clock::now();
+     
+     VkPipeline pipeline = VK_NULL_HANDLE;
++    static std::mutex maliPipelineTestMutex;
++    std::unique_lock<std::mutex> maliPipelineTestLock(maliPipelineTestMutex, std::defer_lock);
++    if (maliPipelineTest) {
++      maliPipelineTestLock.lock();
++      Logger::info("Mali test: creating graphics pipeline with optimizations disabled");
++      this->logPipelineState(LogLevel::Info, state);
++      for (uint32_t i = 0; i < specInfo.mapEntryCount; i++) {
++        const auto& entry = specInfo.pMapEntries[i];
++        uint32_t value = 0;
++        if (entry.size == sizeof(value)) {
++          std::memcpy(&value, static_cast<const char*>(specInfo.pData) + entry.offset, sizeof(value));
++          Logger::info(str::format("  specialization ", entry.constantID, " = ", value));
++        }
++      }
++    }
+     if (m_vkd->vkCreateGraphicsPipelines(m_vkd->device(),
+           m_pipeMgr->m_cache->handle(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+       Logger::err("DxvkGraphicsPipeline: Failed to compile pipeline");
+       this->logPipelineState(LogLevel::Error, state);
+       return VK_NULL_HANDLE;
+     }
++    if (maliPipelineTest)
++      Logger::info("Mali test: graphics pipeline compiled");
+     
+     if (Logger::logLevel() <= LogLevel::Debug) {
+       t1 = dxvk::high_resolution_clock::now();
+diff --git a/android/app/jni/dxvk/src/dxvk/dxvk_graphics.h b/android/app/jni/dxvk/src/dxvk/dxvk_graphics.h
+index 4194599..1b34e49 100644
+--- a/android/app/jni/dxvk/src/dxvk/dxvk_graphics.h
++++ b/android/app/jni/dxvk/src/dxvk/dxvk_graphics.h
+@@ -258,4 +258,4 @@ namespace dxvk {
+ 
+   };
+   
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/jni/dxvk/src/dxvk/dxvk_shader.cpp b/android/app/jni/dxvk/src/dxvk/dxvk_shader.cpp
+index 20acd07..085f909 100644
+--- a/android/app/jni/dxvk/src/dxvk/dxvk_shader.cpp
++++ b/android/app/jni/dxvk/src/dxvk/dxvk_shader.cpp
+@@ -1,6 +1,8 @@
+ #include "dxvk_shader.h"
+ 
+ #include <algorithm>
++#include <cstdlib>
++#include <fstream>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -189,6 +191,22 @@ namespace dxvk {
+     for (uint32_t u : bit::BitMask(info.undefinedInputs))
+       eliminateInput(spirvCode, u);
+ 
++    if (const char* path = std::getenv("LB_FINAL_SHADER_CAPTURE")) {
++      const std::string name = debugName();
++      if (name == "VS_6cf44f0a2c9c9cfd6803480f9e2aee7cdf87881b"
++       || name == "FS_11606059909573c092681d58035ed096575d8c29") {
++        const auto hash = Sha1Hash::compute(spirvCode.data(), spirvCode.size());
++        const auto file = str::format(path, "/", name, "-", hash.toString(), ".spv");
++        std::ofstream capture(file, std::ios::binary | std::ios::trunc);
++        spirvCode.store(capture);
++        capture.close();
++        if (capture)
++          Logger::info(str::format("Captured final SPIR-V: ", file));
++        else
++          Logger::warn(str::format("Could not capture final SPIR-V: ", file));
++      }
++    }
++
+     return DxvkShaderModule(vkd, this, spirvCode);
+   }
+   
+@@ -383,4 +401,4 @@ namespace dxvk {
+     }
+   }
+   
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/jni/dxvk/src/dxvk/dxvk_shader.h b/android/app/jni/dxvk/src/dxvk/dxvk_shader.h
+index 17967cf..7a30a2d 100644
+--- a/android/app/jni/dxvk/src/dxvk/dxvk_shader.h
++++ b/android/app/jni/dxvk/src/dxvk/dxvk_shader.h
+@@ -352,4 +352,4 @@ namespace dxvk {
+     
+   };
+   
+-}
+\ No newline at end of file
++}
+diff --git a/android/app/jni/game/CMakeLists.txt b/android/app/jni/game/CMakeLists.txt
+index b31a15e..3c93b58 100644
+--- a/android/app/jni/game/CMakeLists.txt
++++ b/android/app/jni/game/CMakeLists.txt
+@@ -1,28 +1,43 @@
+ # The game: host runtime + recompiled code from port/runtime and port/gen.
+ get_filename_component(PORT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSOLUTE)
+-file(GLOB GEN_SRC ${PORT}/gen/*.c)
++set(LB_NEW_VEGAS_GEN_DIR "" CACHE PATH "Generated C directory for the New Vegas runtime")
++set(LB_GEN_OPT -O2 CACHE STRING "Optimization level of generated C")
++set(GEN_DIR "${PORT}/gen")
++set(GAME_DEFINE GAME_SKYRIM)
++if(LB_NEW_VEGAS_GEN_DIR)
++  set(GEN_DIR "${LB_NEW_VEGAS_GEN_DIR}")
++  set(GAME_DEFINE GAME_NEW_VEGAS)
++  foreach(module exe d3dx9 bink vorbis vorbisfile)
++    if(NOT EXISTS "${GEN_DIR}/${module}_table.c")
++      message(FATAL_ERROR "New Vegas generated module is missing: ${GEN_DIR}/${module}_table.c")
++    endif()
++  endforeach()
++endif()
++file(GLOB GEN_SRC CONFIGURE_DEPENDS "${GEN_DIR}/*.c")
+ file(GLOB RT_SRC ${PORT}/runtime/*.c)
+ file(GLOB RT_CXX ${PORT}/runtime/*.cpp)
+ 
+ add_library(lbgen OBJECT ${GEN_SRC})
+ set_property(TARGET lbgen PROPERTY JOB_POOL_COMPILE gen)
+-target_include_directories(lbgen PRIVATE ${PORT}/runtime ${PORT}/gen)
+-target_compile_definitions(lbgen PRIVATE GAME_SKYRIM)
++target_include_directories(lbgen PRIVATE "${PORT}/runtime" "${GEN_DIR}")
++target_compile_definitions(lbgen PRIVATE ${GAME_DEFINE})
+ # -DLB_STRICT_ORDER=ON: full x86 memory ordering in the recompiled code (as 0.17-0.20; slower)
+ option(LB_STRICT_ORDER "x86 (TSO) ordering for guest memory accesses" OFF)
+ if(LB_STRICT_ORDER)
+   target_compile_definitions(lbgen PRIVATE LB_STRICT_ORDER)
+ endif()
+-target_compile_options(lbgen PRIVATE -std=gnu11 -O2 -mtune=cortex-a73 -g0 -fno-strict-aliasing -fwrapv -fsigned-char -w -fPIC)
++target_compile_options(lbgen PRIVATE -std=gnu11 ${LB_GEN_OPT} -mtune=cortex-a73 -g0 -fno-strict-aliasing -fwrapv -fsigned-char -w -fPIC)
+ # The lifted D3DCompiler runs every runtime shader compile (on the phone's GPU
+ # path): build it with full optimisation. Everything is -O2 now (speed).
+-file(GLOB D3DC_SRC ${PORT}/gen/x3da_*.c)
+-set_source_files_properties(${D3DC_SRC} PROPERTIES COMPILE_OPTIONS "-O2")
++file(GLOB D3DC_SRC "${GEN_DIR}/x3da_*.c")
++if(D3DC_SRC)
++  set_source_files_properties(${D3DC_SRC} PROPERTIES COMPILE_OPTIONS "-O2")
++endif()
+ 
+ add_library(main SHARED ${RT_SRC} ${RT_CXX} $<TARGET_OBJECTS:lbgen>)
+-target_include_directories(main PRIVATE ${PORT}/runtime ${PORT}/gen ../sdlinc
++target_include_directories(main PRIVATE "${PORT}/runtime" "${GEN_DIR}" ../sdlinc
+     ../dxvk/include/native/directx ../dxvk/include/native/windows ../dxvk/include/native)
+-target_compile_definitions(main PRIVATE DXVK_NATIVE GAME_SKYRIM)
++target_compile_definitions(main PRIVATE DXVK_NATIVE ${GAME_DEFINE})
+ target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -fwrapv -fsigned-char -Wno-everything
+     $<$<COMPILE_LANGUAGE:C>:-std=gnu11>)
+ target_link_libraries(main PRIVATE SDL2 dxvk_d3d9 m $<$<BOOL:${ANDROID}>:log> $<$<BOOL:${ANDROID}>:android>)
+diff --git a/runtime/d3d9_bridge.cpp b/runtime/d3d9_bridge.cpp
+index d94f3a7..aa10745 100644
+--- a/runtime/d3d9_bridge.cpp
++++ b/runtime/d3d9_bridge.cpp
+@@ -207,6 +207,11 @@ void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
+     if (g_d3d_trace) d3d_trace(c, "IDirect3D9::GetAdapterIdentifier", 3);
+     auto *id = (D3DADAPTER_IDENTIFIER9 *)GPTR(ARG(3));
+     HRESULT hr = d3d->GetAdapterIdentifier(ARG(1), ARG(2), id);
++    if (SUCCEEDED(hr) && id) {
++        TRACE("D3D9 adapter %u: %s (%s)", ARG(1), id->Description, id->DeviceName);
++    } else {
++        TRACE("D3D9 adapter %u: GetAdapterIdentifier returned 0x%08x", ARG(1), (uint32_t)hr);
++    }
+     const char *v = gpu_vendor_choice();
+     if (SUCCEEDED(hr) && id && strcmp(v, "keep")) {
+         uint32_t ven = 0x8086, dev = 0x5912;                     // Intel HD 630
+diff --git a/runtime/dinput.c b/runtime/dinput.c
+index cf786ba..8570c88 100644
+--- a/runtime/dinput.c
++++ b/runtime/dinput.c
+@@ -221,6 +221,9 @@ SHIM(di_EnumDevices) {
+     int go = 1;
+     if (cls == 0 || cls == 3 || cls == 0x13) go = enum_one(c, cb, ref, GUID_SysKeyboard, 0x413, "Keyboard");
+     if (go && (cls == 0 || cls == 2 || cls == 0x12)) go = enum_one(c, cb, ref, GUID_SysMouse, 0x112, "Mouse");
++#ifndef GAME_NEW_VEGAS
++    /* New Vegas opens the enumerated devices directly. Its virtual pad is
++     * available through XInput, while CreateDevice only supports keyboard and mouse. */
+     if (cls == 0 || cls == 4 || (cls >= 0x14 && cls <= 0x18)) {
+         extern int input_pad_count(void);
+         int n = input_pad_count();
+@@ -231,6 +234,7 @@ SHIM(di_EnumDevices) {
+         }
+         LOG("DirectInput: listed %d XInput pad(s)", n);
+     }
++#endif
+     RET(0, 5);
+ }
+ SHIM(di_GetDeviceStatus) { RET(guid_eq(ARG(1), GUID_SysKeyboard) || guid_eq(ARG(1), GUID_SysMouse) ? 0 : 1, 2); }
+diff --git a/runtime/game.h b/runtime/game.h
+index 6d17a96..3282f1e 100644
+--- a/runtime/game.h
++++ b/runtime/game.h
+@@ -1,5 +1,4 @@
+-/* Per-game names: this runtime is shared by the LEGO Batman and LEGO Marvel
+- * ports and Skyrim. Build with -DGAME_MARVEL or -DGAME_SKYRIM (default is Batman). */
++/* Per-game names. LEGO Batman is the default if no game is selected. */
+ #pragma once
+ #if defined(GAME_SKYRIM)
+ #define GAME_EXE       "TESV.exe"
+@@ -9,6 +8,15 @@
+ #define GAME_WIN_PREFIX "\\skyrim\\"
+ #define GAME_TITLE     "Skyrim"
+ #define GAME_PKG_DIR   "com.tj.skyrim"
++#elif defined(GAME_NEW_VEGAS)
++#define GAME_EXE       "FalloutNV.exe"
++#define GAME_IMAGE     "FalloutNV.exe.unpacked.exe"
++#define DLL_D3DX9      "d3dx9_38.dll"
++#define DLL_EXTRA      "binkw32.dll"
++#define GAME_WIN_DIR   "C:\\Fallout New Vegas"
++#define GAME_WIN_PREFIX "\\fallout new vegas\\"
++#define GAME_TITLE     "Fallout: New Vegas"
++#define GAME_PKG_DIR   "local.fnv.runtime"
+ #elif defined(GAME_MARVEL)
+ #define GAME_EXE       "LEGOMARVEL.exe"
+ #define DLL_D3DX9      "d3dx9_43.dll"
+diff --git a/runtime/heap.c b/runtime/heap.c
+index 34944fb..531039f 100644
+--- a/runtime/heap.c
++++ b/runtime/heap.c
+@@ -95,14 +95,28 @@ uint32_t gmalloc(uint32_t n) {
+ 
+ void gfree(uint32_t p) {
+     if (!p) return;
++    if (p < GUEST_HEAP_BASE + 16 || p >= GUEST_HEAP_END || (p & 15)) {
++        LOG("free of address outside the guest allocator: %08x", p);
++        return;
++    }
+     pthread_mutex_lock(&g_heap_lock);
+     uint32_t b = p - HDR;
++    if (b >= g_top) {
++        pthread_mutex_unlock(&g_heap_lock);
++        LOG("free of address above the guest heap: %08x", p);
++        return;
++    }
+     if (!BUSED(b)) {
+         pthread_mutex_unlock(&g_heap_lock);
+         LOG("double free of %08x", p);
+         return;
+     }
+     uint32_t sz = BSIZE(b);
++    if (sz < MINBLK || sz > g_top - b) {
++        pthread_mutex_unlock(&g_heap_lock);
++        LOG("free of invalid guest heap block: %08x", p);
++        return;
++    }
+     /* merge with next */
+     uint32_t nx = b + sz;
+     if (nx < g_top && !BUSED(nx)) {
+diff --git a/runtime/kernel32.c b/runtime/kernel32.c
+index 7959c08..85a3e3c 100644
+--- a/runtime/kernel32.c
++++ b/runtime/kernel32.c
+@@ -1292,9 +1292,10 @@ SHIM(GetTimeZoneInformation) {
+ }
+ 
+ /* ===================== process / environment ===================== */
+-static uint32_t g_cmdline, g_env, g_envw;
++static uint32_t g_cmdline, g_cmdlinew, g_env, g_envw;
+ 
+ SHIM(GetCommandLineA) { RET(g_cmdline, 0); }
++SHIM(GetCommandLineW) { RET(g_cmdlinew, 0); }
+ SHIM(GetEnvironmentStrings) { RET(g_env, 0); }
+ SHIM(GetEnvironmentStringsW) { RET(g_envw, 0); }
+ SHIM(FreeEnvironmentStringsA) { RET(1, 1); }
+@@ -2066,7 +2067,7 @@ static const ShimDef k32[] = {
+     S(InterlockedIncrement) S(InterlockedDecrement) S(InterlockedExchange)
+     S(GetTickCount) S(QueryPerformanceCounter) S(QueryPerformanceFrequency) S(GetSystemTimeAsFileTime)
+     S(FileTimeToLocalFileTime) S(FileTimeToSystemTime) S(GetTimeZoneInformation)
+-    S(GetCommandLineA) S(GetEnvironmentStrings) S(GetEnvironmentStringsW) S(FreeEnvironmentStringsA)
++    S(GetCommandLineA) S(GetCommandLineW) S(GetEnvironmentStrings) S(GetEnvironmentStringsW) S(FreeEnvironmentStringsA)
+     S(FreeEnvironmentStringsW) S(SetEnvironmentVariableA) S(ExpandEnvironmentStringsA) S(GetStartupInfoA)
+     S(GetStdHandle) S(SetStdHandle) S(SetHandleCount) S(GetVersionExA) S(VerifyVersionInfoA)
+     S(VerSetConditionMask) S(IsDebuggerPresent) S(GetLastError) S(SetLastError)
+@@ -2090,8 +2091,12 @@ void k32_init(void) {
+     uint32_t m = GUEST_MISC_BASE;
+     memset(MEM + m, 0, 0x10000);
+     M32(m + 8) = GUEST_IMAGE_BASE;          /* PEB.ImageBaseAddress */
++    static const char command_line[] = "\"" GAME_WIN_DIR "\\" GAME_EXE "\"";
+     g_cmdline = m + 0x1000;
+-    strcpy((char *)MEM + g_cmdline, "\"" GAME_WIN_DIR "\\" GAME_EXE "\"");
++    g_cmdlinew = m + 0x1300;
++    memcpy(MEM + g_cmdline, command_line, sizeof command_line);
++    for (unsigned i = 0; i < sizeof command_line; i++)
++        M16(g_cmdlinew + 2 * i) = (uint8_t)command_line[i];
+     g_env = m + 0x1100;                     /* "A=B\0\0" */
+     strcpy((char *)MEM + g_env, "OS=Windows_NT");
+     g_envw = m + 0x1200;
+diff --git a/runtime/main.c b/runtime/main.c
+index 051bb20..9e5f7d7 100644
+--- a/runtime/main.c
++++ b/runtime/main.c
+@@ -96,8 +96,7 @@ static uint32_t load_pe(const char *path, uint32_t want_base, const char *modnam
+     const uint8_t *sec = opt + optsz;
+     for (int i = 0; i < nsec; i++)
+         if (!memcmp(opt + optsz + 40 * i, ".bind", 6))
+-            rt_fatal("%s is the Steam-protected exe (SteamStub). Use the unpacked TESV.exe from the port "
+-                     "folder instead (or run Steamless on it).", path);
++            rt_fatal("%s is SteamStub-protected. Supply the unpacked executable used for recompilation.", path);
+     for (int i = 0; i < nsec; i++, sec += 40) {
+         uint32_t vsz = rd32(sec + 8), va = rd32(sec + 12), rawsz = rd32(sec + 16), raw = rd32(sec + 20);
+         uint32_t cp = rawsz < vsz ? rawsz : vsz;
+@@ -345,6 +344,10 @@ static void check_game_dir(void) {
+     }
+ #ifdef GAME_SKYRIM
+     static const char *const k_need[] = {GAME_EXE, DLL_D3DX9, DLL_EXTRA, "X3DAudio1_7.dll", "Data", NULL};
++#elif defined(GAME_NEW_VEGAS)
++    static const char *const k_need[] = {
++        GAME_IMAGE, DLL_D3DX9, DLL_EXTRA, "libvorbis.dll", "libvorbisfile.dll", "Data/FalloutNV.esm", NULL,
++    };
+ #else
+     static const char *const k_need[] = {GAME_EXE, DLL_D3DX9, DLL_EXTRA, NULL};
+ #endif
+@@ -354,6 +357,7 @@ static void check_game_dir(void) {
+             if (missing[0]) strncat(missing, ", ", sizeof missing - strlen(missing) - 1);
+             strncat(missing, k_need[i], sizeof missing - strlen(missing) - 1);
+         }
++#if !defined(GAME_SKYRIM) && !defined(GAME_NEW_VEGAS)
+     int dats = 0;
+     DIR *d = opendir(".");
+     for (struct dirent *de; d && (de = readdir(d));) {
+@@ -361,6 +365,11 @@ static void check_game_dir(void) {
+         if (n >= 8 && !strncasecmp(de->d_name, "GAME", 4) && !strcasecmp(de->d_name + n - 4, ".DAT")) dats++;
+     }
+     if (d) closedir(d);
++    if (!dats) {
++        if (missing[0]) strncat(missing, ", ", sizeof missing - strlen(missing) - 1);
++        strncat(missing, "GAME*.DAT", sizeof missing - strlen(missing) - 1);
++    }
++#endif
+ #ifdef GAME_SKYRIM
+     {   /* 0.2: report whether the data folder is readable (0.1 found no archives on a phone) */
+         static const char *const k_probe[] = {"Data", "Data/Skyrim.esm", "Data/Skyrim - Misc.bsa", NULL};
+@@ -384,12 +393,7 @@ static void check_game_dir(void) {
+                      g_game_dir, strerror(errno));
+         close(fd);
+     }
+-    dats = 1;  /* Skyrim keeps its data in Data (esm + bsa files) */
+ #endif
+-    if (!dats) {
+-        if (missing[0]) strncat(missing, ", ", sizeof missing - strlen(missing) - 1);
+-        strncat(missing, "GAME*.DAT", sizeof missing - strlen(missing) - 1);
+-    }
+     if (missing[0])
+         rt_fatal("missing from %s: %s (the DLLs may also sit in a redist subfolder)", g_game_dir, missing);
+ }
+@@ -465,7 +469,11 @@ int main(int argc, char **argv) {
+     int ndll = 0;
+     for (; g_dll_modules[ndll]; ndll++)
+         dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]);
++#ifdef GAME_NEW_VEGAS
++    load_pe(GAME_IMAGE, 0, GAME_EXE);
++#else
+     load_pe(GAME_EXE, 0, GAME_EXE);
++#endif
+     extern void touch_setup_guest(void);
+     touch_setup_guest();
+     { extern void hud_screen_setup_guest(void); hud_screen_setup_guest(); }
+@@ -477,6 +485,7 @@ int main(int argc, char **argv) {
+     /* push a return address that ends the process when main returns */
+     c->r[4] -= 4;
+     M32(c->r[4]) = 0;
++    LOG("entering %s at %08x", GAME_EXE, g_entry);
+     rt_call(c, g_entry);
+     LOG("entry returned eax=%u", c->r[0]);
+     return (int)c->r[0];
+diff --git a/runtime/misc.c b/runtime/misc.c
+index 279ba0e..e9983ac 100644
+--- a/runtime/misc.c
++++ b/runtime/misc.c
+@@ -1,18 +1,46 @@
+ /* ADVAPI32, SHELL32, OLE32, OLEAUT32 and WINMM shims. */
+ #include "rt.h"
+ #include <string.h>
++#include <strings.h>
+ #include <sys/stat.h>
+ #include <time.h>
+ #include <unistd.h>
+ 
+-/* ---- registry: report "not found" so the game uses its defaults ---- */
++/* ---- registry ---- */
++#ifdef GAME_NEW_VEGAS
++#define NEW_VEGAS_INSTALL_KEY 0x40002u
++#endif
+ SHIM(RegOpenKeyExA) {
+     TRACE("RegOpenKeyExA %s", GSTR(ARG(1)));
++#ifdef GAME_NEW_VEGAS
++    if ((ARG(0) == 0x80000002u || ARG(0) == 0x80000001u) && ARG(1) && ARG(4) &&
++        !strcasecmp(GSTR(ARG(1)), "Software\\Bethesda Softworks\\FalloutNV")) {
++        M32(ARG(4)) = NEW_VEGAS_INSTALL_KEY;
++        RET(0, 5);
++    }
++#endif
+     if (ARG(4)) M32(ARG(4)) = 0;
+     RET(2, 5);
+ }
+ SHIM(RegOpenKeyA) { if (ARG(2)) M32(ARG(2)) = 0; RET(2, 3); }
+-SHIM(RegQueryValueExA) { RET(2, 6); }
++SHIM(RegQueryValueExA) {
++#ifdef GAME_NEW_VEGAS
++    if (ARG(0) == NEW_VEGAS_INSTALL_KEY && ARG(1) &&
++        !strcasecmp(GSTR(ARG(1)), "Installed Path")) {
++        static const char path[] = GAME_WIN_DIR "\\";
++        uint32_t buffer = ARG(4), size = ARG(5);
++        if (buffer && !size) RET(87, 6);
++        uint32_t capacity = size ? M32(size) : 0;
++        if (ARG(3)) M32(ARG(3)) = 1; /* REG_SZ */
++        if (size) M32(size) = sizeof path;
++        if (buffer && capacity < sizeof path) RET(234, 6);
++        if (buffer) memcpy(MEM + buffer, path, sizeof path);
++        TRACE("Registry Installed Path: %s", path);
++        RET(0, 6);
++    }
++#endif
++    RET(2, 6);
++}
+ SHIM(RegSetValueExA) { RET(0, 6); }
+ SHIM(RegCloseKey) { RET(0, 1); }
+ 
+@@ -31,7 +59,79 @@ SHIM(SHCreateDirectoryExA) {
+         if (*q == '/') { *q = 0; mkdir(tmp, 0755); *q = '/'; }
+     RET(0, 3);
+ }
+-SHIM(ShellExecuteA) { RET(42, 6); }
++SHIM(ShellExecuteA) {
++    TRACE("ShellExecuteA: %s %s", ARG(2) ? GSTR(ARG(2)) : "", ARG(3) ? GSTR(ARG(3)) : "");
++    RET(42, 6);
++}
++
++static bool arg_space(uint16_t ch) { return ch == ' ' || ch == '\t'; }
++
++SHIM(CommandLineToArgvW) {
++    uint32_t input = ARG(0), count = ARG(1);
++    if (!input || !count) { rt_set_last_error(c, 87); RET(0, 2); }
++    M32(count) = 0;
++
++    static const char exe_path[] = GAME_WIN_DIR "\\" GAME_EXE;
++    uint32_t length = 0;
++    while (M16(input + 2 * length)) length++;
++    if (length > (UINT32_MAX - 10) / 6) { rt_set_last_error(c, 8); RET(0, 2); }
++
++    /* The pointer table and UTF-16 strings belong to one LocalFree block. */
++    uint32_t slots = length ? length + 2 : 2;
++    uint32_t units = length ? length + 1 : sizeof exe_path;
++    uint32_t argv = gmalloc(4 * slots + 2 * units);
++    if (!argv) { rt_set_last_error(c, 8); RET(0, 2); }
++    uint32_t out = argv + 4 * slots;
++    uint32_t argc = 1;
++    M32(argv) = out;
++
++    if (!length) {
++        for (unsigned i = 0; i < sizeof exe_path; i++)
++            M16(out + 2 * i) = (uint8_t)exe_path[i];
++    } else {
++        /* The program name has its own quote rules. */
++        bool quoted_exe = M16(input) == '"';
++        if (quoted_exe) input += 2;
++        for (uint16_t ch = M16(input); ch && (quoted_exe ? ch != '"' : !arg_space(ch)); ch = M16(input)) {
++            M16(out) = ch;
++            out += 2;
++            input += 2;
++        }
++        if (quoted_exe && M16(input) == '"') input += 2;
++        M16(out) = 0;
++        out += 2;
++
++        for (;;) {
++            while (arg_space(M16(input))) input += 2;
++            if (!M16(input)) break;
++            M32(argv + 4 * argc++) = out;
++            unsigned quotes = 0;
++            while (M16(input) && (quotes || !arg_space(M16(input)))) {
++                unsigned slashes = 0;
++                while (M16(input) == '\\') { slashes++; input += 2; }
++                if (M16(input) == '"') {
++                    for (unsigned i = 0; i < slashes / 2; i++, out += 2) M16(out) = '\\';
++                    if (slashes % 2) { M16(out) = '"'; out += 2; input += 2; }
++                    /* Three consecutive quote states produce a literal quote. */
++                    while (M16(input) == '"') {
++                        input += 2;
++                        if (++quotes == 3) { M16(out) = '"'; out += 2; quotes = 0; }
++                    }
++                    if (quotes == 2) quotes = 0;
++                } else {
++                    for (unsigned i = 0; i < slashes; i++, out += 2) M16(out) = '\\';
++                    uint16_t ch = M16(input);
++                    if (ch && (quotes || !arg_space(ch))) { M16(out) = ch; out += 2; input += 2; }
++                }
++            }
++            M16(out) = 0;
++            out += 2;
++        }
++    }
++    M32(argv + 4 * argc) = 0;
++    M32(count) = argc;
++    RET(argv, 2);
++}
+ 
+ /* ---- COM ---- */
+ SHIM(CoInitialize) { RET(0, 1); }
+@@ -143,6 +243,7 @@ static const ShimDef defs[] = {
+     {"SHELL32.dll", "SHGetFolderPathA", shim_SHGetFolderPathA},
+     {"SHELL32.dll", "SHCreateDirectoryExA", shim_SHCreateDirectoryExA},
+     {"SHELL32.dll", "ShellExecuteA", shim_ShellExecuteA},
++    {"SHELL32.dll", "CommandLineToArgvW", shim_CommandLineToArgvW},
+     {"ole32.dll", "CoInitialize", shim_CoInitialize},
+     {"ole32.dll", "CoInitializeEx", shim_CoInitializeEx},
+     {"ole32.dll", "CoUninitialize", shim_CoUninitialize},
+diff --git a/runtime/modules.c b/runtime/modules.c
+index 387f53d..f2001e8 100644
+--- a/runtime/modules.c
++++ b/runtime/modules.c
+@@ -6,7 +6,36 @@ extern const FnEntry g_fn_table_exe[];
+ extern const unsigned g_fn_count_exe;
+ extern const FnEntry g_fn_table_d3dx9[];
+ extern const unsigned g_fn_count_d3dx9;
+-#ifdef GAME_SKYRIM
++#if defined(GAME_NEW_VEGAS)
++extern const FnEntry g_fn_table_bink[];
++extern const unsigned g_fn_count_bink;
++extern const FnEntry g_fn_table_vorbis[];
++extern const unsigned g_fn_count_vorbis;
++extern const FnEntry g_fn_table_vorbisfile[];
++extern const unsigned g_fn_count_vorbisfile;
++
++const FnModule g_modules[] = {
++    {GAME_EXE, g_fn_table_exe, 0},
++    {DLL_D3DX9, g_fn_table_d3dx9, 0},
++    {DLL_EXTRA, g_fn_table_bink, 0},
++    {"libvorbis.dll", g_fn_table_vorbis, 0},
++    {"libvorbisfile.dll", g_fn_table_vorbisfile, 0},
++};
++const unsigned g_nmodules = sizeof g_modules / sizeof g_modules[0];
++static const unsigned *const g_module_counts[] = {
++    &g_fn_count_exe, &g_fn_count_d3dx9, &g_fn_count_bink,
++    &g_fn_count_vorbis, &g_fn_count_vorbisfile,
++};
++
++unsigned rt_module_count(unsigned m) {
++    return m < g_nmodules ? *g_module_counts[m] : 0;
++}
++
++const char *const g_dll_modules[] = {
++    DLL_D3DX9, DLL_EXTRA, "libvorbis.dll", "libvorbisfile.dll", NULL,
++};
++const uint32_t g_dll_bases[] = {0x08000000u, 0x09000000u, 0x0A000000u, 0x0B000000u, 0};
++#elif defined(GAME_SKYRIM)
+ /* Skyrim: d3dx9_42, binkw32 (logo video) and X3DAudio1_7 (3D panning). */
+ extern const FnEntry g_fn_table_bink[];
+ extern const unsigned g_fn_count_bink;
+@@ -64,4 +93,4 @@ unsigned rt_module_count(unsigned m) {
+ /* Recompiled DLLs loaded at startup, from the game directory. */
+ const char *const g_dll_modules[] = {DLL1, DLL2, NULL};
+ const uint32_t g_dll_bases[] = {0x08000000u, 0x09000000u, 0};
+-#endif /* GAME_SKYRIM */
++#endif
+diff --git a/runtime/skyrim_shims.c b/runtime/skyrim_shims.c
+index b592409..5abe942 100644
+--- a/runtime/skyrim_shims.c
++++ b/runtime/skyrim_shims.c
+@@ -160,6 +160,9 @@ SHIM(GetPrivateProfileStringA) {
+     } else {
+         const char *v = f ? ini_find(f, app, key) : NULL;
+         if (!v) v = def ? def : "";
++        if (!strcasecmp(key, "sD3DDevice")) {
++            TRACE("INI [%s] %s from %s: %s", app, key, f ? f->path : "(no file)", v);
++        }
+         r = put_str(buf, size, v, strlen(v), 0);
+     }
+     pthread_mutex_unlock(&g_ini_lock);
+diff --git a/runtime/touch.cpp b/runtime/touch.cpp
+index 1267073..4b21874 100644
+--- a/runtime/touch.cpp
++++ b/runtime/touch.cpp
+@@ -56,10 +56,10 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES =
+ bool available() {
+     if (!g_decided) {
+         g_decided = true;
++        const char *e = getenv("LB_TOUCH");
+ #ifdef __ANDROID__
+-        g_available = true;
++        g_available = !e || atoi(e);
+ #else
+-        const char *e = getenv("LB_TOUCH");
+         g_available = e && atoi(e);
+ #endif
+     }
+@@ -723,16 +723,15 @@ extern "C" void touch_setup_guest(void) {
+     load_cfg_marvel();
+     return;
+ #endif
+-#ifdef GAME_SKYRIM
+-    /* No Skyrim menu hooks: the Android launcher writes touch.cfg ("<touch> <nintendo>"). */
++#if defined(GAME_SKYRIM) || defined(GAME_NEW_VEGAS)
++    /* Read the touch settings without patching the guest's menus. */
+     if (FILE *f = fopen(cfg_path().c_str(), "r")) {
+         int t = 1, n = 0;
+         if (fscanf(f, "%d %d", &t, &n) >= 1) { g_touch_on = t != 0; g_nintendo = n != 0; }
+         fclose(f);
+     }
+     input_set_nintendo(g_nintendo);
+-    return;
+-#endif
++#else
+     if (!available()) return;
+     if (FILE *f = fopen(cfg_path().c_str(), "r")) {
+         int t = 1, n = 0, k = 0;
+@@ -765,4 +764,5 @@ extern "C" void touch_setup_guest(void) {
+         if (M32(q) == 1 && !strcmp((const char *)MEM + M32(q + 4), "Quit to Windows")) M32(q + 4) = quit;
+     }
+     LOG("touch: relabelled %d menu tables", n);
++#endif
+ }
+diff --git a/runtime/user32.c b/runtime/user32.c
+index 76ec6d1..b14b19a 100644
+--- a/runtime/user32.c
++++ b/runtime/user32.c
+@@ -10,6 +10,7 @@
+ static uint32_t g_wndproc;
+ static int g_screen_w = 1280, g_screen_h = 720;
+ static int g_quit;
++static int g_swap_mouse_buttons;
+ 
+ uint32_t user32_wndproc(void) { return g_wndproc; }
+ void user32_set_screen(int w, int h) { g_screen_w = w; g_screen_h = h; }
+@@ -34,8 +35,11 @@ SHIM(GetWindowLongA) { RET(0x10000000u | 0x00C00000u, 2); } /* WS_VISIBLE | WS_C
+ SHIM(AdjustWindowRect) { RET(1, 3); }
+ SHIM(GetSystemMetrics) {
+     int32_t i = (int32_t)ARG(0);
++    if (i == 23) RET(__atomic_load_n(&g_swap_mouse_buttons, __ATOMIC_RELAXED), 1); /* SM_SWAPBUTTON */
+     RET(i == 0 ? g_screen_w : i == 1 ? g_screen_h : 0, 1);
+ }
++SHIM(SwapMouseButton) { RET(__atomic_exchange_n(&g_swap_mouse_buttons, ARG(0) != 0, __ATOMIC_RELAXED), 1); }
++SHIM(GetDoubleClickTime) { RET(500, 0); } /* Windows default, in milliseconds */
+ SHIM(SystemParametersInfoA) { RET(1, 4); }
+ SHIM(LoadIconA) { RET(0x20001, 2); }
+ SHIM(LoadCursorA) { RET(0x20002, 2); }
+@@ -243,6 +247,19 @@ SHIM(ToUnicodeEx) {
+ SHIM(TrackMouseEvent) { RET(1, 1); }
+ SHIM(SetWindowPos) { RET(1, 7); }
+ SHIM(SetWindowLongA) { RET(0, 3); }
++/* SDL exposes one desktop to the guest, under the same name as DXVK. */
++SHIM(EnumDisplayDevicesA) {
++    static const char display[] = "\\\\.\\DISPLAY1";
++    uint32_t device = ARG(0), out = ARG(2);
++    if (ARG(1) || !out || M32(out) < 424) RET(0, 4);
++    if (device && strcmp(GSTR(device), display)) RET(0, 4);
++
++    memset(MEM + out + 4, 0, 420);
++    snprintf((char *)MEM + out + 4, 32, "%s%s", display, device ? "\\Monitor0" : "");
++    snprintf((char *)MEM + out + 36, 128, "%s", device ? "SDL monitor" : "SDL display adapter");
++    M32(out + 164) = device ? 3 : 5; /* monitor active/attached, or desktop/primary */
++    RET(1, 4);
++}
+ /* One display mode, the host screen size (DEVMODEA fields by offset). */
+ SHIM(EnumDisplaySettingsA) {
+     int32_t i = (int32_t)ARG(1);
+@@ -272,12 +289,12 @@ static const ShimDef defs[] = {
+ #define S(n) {"USER32.dll", #n, shim_##n},
+     S(RegisterClassExA) S(CreateWindowExA) S(DestroyWindow) S(ShowWindow) S(UpdateWindow) S(MoveWindow)
+     S(SetForegroundWindow) S(GetForegroundWindow) S(IsIconic) S(GetWindowLongA) S(AdjustWindowRect)
+-    S(GetSystemMetrics) S(SystemParametersInfoA) S(LoadIconA) S(LoadCursorA) S(SetCursor) S(SetCursorPos)
++    S(GetSystemMetrics) S(SwapMouseButton) S(GetDoubleClickTime) S(SystemParametersInfoA) S(LoadIconA) S(LoadCursorA) S(SetCursor) S(SetCursorPos)
+     S(ShowCursor) S(LoadKeyboardLayoutA) S(MapVirtualKeyExA) S(MapVirtualKeyA) S(PeekMessageA) S(TranslateMessage)
+     S(DispatchMessageA) S(SendMessageA) S(PostQuitMessage) S(DefWindowProcA) S(MessageBoxA) S(MessageBoxW)
+     S(GetTopWindow) S(GetActiveWindow) S(GetWindow) S(UnregisterClassA) S(EndPaint) S(ReleaseDC) S(IsWindowVisible) S(ChangeDisplaySettingsA) S(RegisterClassA) S(GetDC) S(GetClassLongA) S(BeginPaint) S(GetWindowThreadProcessId) S(ClientToScreen) S(ScreenToClient) S(GetCursorPos) S(GetWindowRect) S(GetClientRect)
+     S(GetKeyboardLayout) S(ToUnicodeEx) S(TrackMouseEvent) S(SetWindowPos) S(SetWindowLongA)
+-    S(EnumDisplaySettingsA) S(EnumDisplayMonitors)
++    S(EnumDisplayDevicesA) S(EnumDisplaySettingsA) S(EnumDisplayMonitors)
+ #undef S
+ #define S(n) {"GDI32.dll", #n, shim_##n},
+     S(CreateDCA) S(DeleteDC) S(DeleteObject) S(ExtEscape)
