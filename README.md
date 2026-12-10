@@ -1,18 +1,19 @@
 # Fallout: New Vegas Android port experiment
 
-This is an unofficial ARM64 Android port experiment for the Steam PC build of Fallout: New Vegas (1.4.0.525). It can start the recompiled executable, initialize input and graphics, read the game archives, and compile the first rendering pipelines on a Pixel 7. **It does not reach the main menu.** The last run crashed in a guest thread after `CoCreateInstance` returned `E_NOINTERFACE`. That sequence is recorded as an observation; the cause of the later crash is still undetermined.
+This is an unofficial ARM64 Android port experiment for the Steam PC build of Fallout: New Vegas (1.4.0.525). On a Pixel 7, the test build reached the main menu, played the menu music and effects, reached character creation, loaded a manual save in Doc Mitchell's house, and reached the exterior of Goodsprings through the door. The game wrote an autosave during that transition. In the same session, the game later crashed in `f_68F320` while outside. Outdoor stability and other devices remain unverified.
 
 ## Recompiler and data provenance
 
-The project uses Toby Tomkinson's [Skyrim Android recompiler and runtime](https://github.com/ttom795/Skyrim_Android) as its base. Function discovery and x86-to-C translation come from that project. Its runtime uses SDL2 and DXVK Native. The patches here add the New Vegas modules, Windows API compatibility work, and graphics fixes. See the [upstream licensing notice](https://github.com/ttom795/Skyrim_Android/blob/70700b03ac6ec44130383bbc1bfb225788449f09/LICENSE.md) for the underlying source and components.
+The project uses Toby Tomkinson's Skyrim Android recompiler and runtime as its base. Function discovery and x86-to-C translation come from that project, and its runtime uses SDL2 and DXVK Native. This repository adds the New Vegas modules, Windows API compatibility, and graphics fixes. [Upstream repository](https://github.com/ttom795/Skyrim_Android) · [Upstream licensing notice](https://github.com/ttom795/Skyrim_Android/blob/70700b03ac6ec44130383bbc1bfb225788449f09/LICENSE.md)
 
 The generated C depends on the executable and DLLs from each user's own Windows installation. This repository contains source patches and build tools. The game executable, assets, generated C, compiled shaders, SDK binaries, and APK are separate local build inputs or outputs.
 
 ## Build on Windows
 
-- Python 3.10+ with `capstone==5.0.9` and `pefile==2024.8.26`.
+- Python 3.11+ with `capstone==5.0.9` and `pefile==2024.8.26`.
 - Android SDK Platform 34, Build-Tools 35.0.0, CMake 3.22.1 with Ninja, and NDK 27.1.12297006. The test APK packaging was verified with JDK 21.
-- A local Steam installation of New Vegas 1.4.0.525, the corresponding unpacked `FalloutNV.exe` used by the recompiler, and the 32-bit `d3dx9_38.dll` from the DirectX redistributable. The wrapper uses the Steam build's `binkw32.dll`, `libvorbis.dll`, and `libvorbisfile.dll` from the game directory.
+- A local Steam installation of New Vegas 1.4.0.525, the corresponding unpacked `FalloutNV.exe` used by the recompiler, and the 32-bit `d3dx9_38.dll` from the DirectX redistributable. The wrapper uses `binkw32.dll`, `libvorbis.dll`, and `libvorbisfile.dll` from the game directory. The generated-code guards check the SHA-256 of the unpacked executable before applying.
+- For deployment, add Android Platform-Tools (`adb`) to PATH and authorize USB debugging on the device.
 
 Clone the matching upstream revision beside this README and apply the patch:
 
@@ -30,12 +31,15 @@ Replace the paths with the ones for your local installation:
 .\tools\Build-Native.ps1 -GameDir 'C:\Games\Fallout New Vegas' `
   -UnpackedExe 'C:\work\FalloutNV.exe.unpacked.exe'
 .\startup\package.ps1 -Jdk 'C:\Program Files\Java\jdk-21'
+python .\startup\deploy.py --game-dir 'C:\Games\Fallout New Vegas' `
+  --unpacked-exe 'C:\work\FalloutNV.exe.unpacked.exe' --prefs .\startup\FalloutPrefs.pixel7.ini
 ```
 
-Discovery and compilation take a long time. Generated code, native libraries, and the signed startup test APK go in `.work/`. The APK is a debug test harness for `arm64-v8a`, using the package ID `local.fnv.runtime`. It expects the local game inputs under the app's private `files/game/` directory, including the unpacked executable named `FalloutNV.exe.unpacked.exe` and the complete `Data/` directory. The first-run test used a local `FalloutPrefs.ini` derived from `low.ini`, with 1280×720 and `sD3DDevice` set to the Vulkan adapter's device name. The app writes diagnostics to `files/game/port/log.txt`.
+Discovery and compilation take a long time. Generated code, native libraries, and the signed startup test APK go in `.work/`. The debug APK uses package ID `local.fnv.runtime` and reads game inputs from the app's private `files/game/` directory. Deployment copies the executable, DLLs, configuration, and `Data/` from the local installation. Use `--serial` to select a device and `--skip-data` after verifying a previous transfer. The optional Pixel 7 profile uses 1280×720 and names the Mali-G710 Vulkan adapter. For a different GPU, use a profile with its adapter name. The app keeps startup diagnostics in `files/game/port/log.txt` and the previous session in `files/game/port/log.previous.txt`.
 
 ## What was verified
 
 - The recompiler processed the Steam executable and its four companion DLLs on Windows. The Android NDK linked the ARM64 test runtime, and the debug APK installed on a Pixel 7.
 - The Pixel 7 reports `shaderClipDistance = 0`. The original DXVK-generated vertex shader declared `ClipDistance` anyway. With the capability check in this patch, the previously failing graphics pipeline compiled on the phone. Vulkan's requirements for this feature are documented in [VkPhysicalDeviceFeatures](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceFeatures.html).
-- The later crash prevented a verified main-menu or gameplay test.
+- DirectSound and WinMM handle the effects used during startup. The DirectShow compatibility layer sends music streams to Android's media player. Spatial DirectSound objects currently use the stereo mixer. Radio and full voice playback have not been independently verified.
+- The Steam-specific transition guards handle invalid pointers and missing cleanup entries encountered on leaving Doc Mitchell's house. The guards are local to those call sites. The origin of the invalid transition entries remains undetermined.

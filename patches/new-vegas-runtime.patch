@@ -353,6 +353,251 @@ index cf786ba..8570c88 100644
      RET(0, 5);
  }
  SHIM(di_GetDeviceStatus) { RET(guid_eq(ARG(1), GUID_SysKeyboard) || guid_eq(ARG(1), GUID_SysMouse) ? 0 : 1, 2); }
+diff --git a/runtime/dsound.c b/runtime/dsound.c
+index 3b6579e..0a18181 100644
+--- a/runtime/dsound.c
++++ b/runtime/dsound.c
+@@ -23,9 +23,18 @@ typedef struct {
+     double pos;         /* in frames */
+     int playing, looping;
+     uint32_t guest;     /* guest object */
++    uint32_t spatial_iface;
++    uint32_t spatial_params[16], spatial_pending[16], spatial_dirty;
+ } DSBuf;
+ 
+-static HComClass k_ds8, k_dsb;
++static HComClass k_ds8, k_dsb, k_listener, k_spatial_buffer;
++static const uint8_t iid_listener[16] = {
++    0x84, 0xfa, 0x9a, 0x27, 0x81, 0x49, 0xce, 0x11, 0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60,
++};
++static const uint8_t iid_spatial_buffer[16] = {
++    0x86, 0xfa, 0x9a, 0x27, 0x81, 0x49, 0xce, 0x11, 0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60,
++};
++enum { DSBCAPS_CTRL3D = 0x10 };
+ static SDL_mutex *g_mix_lock;
+ static DSBuf *g_bufs[MAX_BUFFERS];
+ static SDL_AudioDeviceID g_dev;
+@@ -47,6 +56,7 @@ static inline float sample_at(DSBuf *b, uint32_t frame, int ch) {
+ }
+ 
+ static void mix_cb(void *ud, Uint8 *stream, int len) {
++    static int reported_signal;
+     (void)ud;
+     float *out = (float *)stream;
+     int frames = len / (int)(2 * sizeof(float));
+@@ -77,6 +87,10 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
+     for (int i = 0; i < 2 * frames; i++) {
+         if (out[i] > 1.0f) out[i] = 1.0f;
+         else if (out[i] < -1.0f) out[i] = -1.0f;
++        if (!reported_signal && fabsf(out[i]) > 0.001f) {
++            reported_signal = 1;
++            LOG("dsound: mixed first audible-level PCM samples");
++        }
+     }
+ }
+ 
+@@ -120,7 +134,6 @@ static void buf_destroy(DSBuf *b) {
+ /* ---------------- IDirectSoundBuffer8 ---------------- */
+ #define B ((DSBuf *)hcom_host(ARG(0)))
+ SHIM(dsb_QueryInterface) {
+-    /* IDirectSoundBuffer8 / IDirectSoundBuffer: same object. 3D/notify: not supported yet. */
+     uint8_t iid[16];
+     memcpy(iid, MEM + ARG(1), 16);
+     uint32_t d1 = iid[0] | iid[1] << 8 | iid[2] << 16 | (uint32_t)iid[3] << 24;
+@@ -129,6 +142,17 @@ SHIM(dsb_QueryInterface) {
+         M32(ARG(2)) = ARG(0);
+         RET(0, 3);
+     }
++    DSBuf *b = B;
++    if ((b->flags & DSBCAPS_CTRL3D) && guid_eq(ARG(1), b->primary ? iid_listener : iid_spatial_buffer)) {
++        if (b->spatial_iface) hcom_addref(b->spatial_iface);
++        else {
++            b->spatial_iface = hcom_new(b->primary ? &k_listener : &k_spatial_buffer, b);
++            hcom_addref(b->guest);
++            if (b->primary) LOG("dsound: created the 3D listener");
++        }
++        M32(ARG(2)) = b->spatial_iface;
++        RET(0, 3);
++    }
+     LOG("dsound: QueryInterface for unsupported %08x", d1);
+     M32(ARG(2)) = 0;
+     RET(E_NOINTERFACE_, 3);
+@@ -179,7 +203,10 @@ SHIM(dsb_GetPan) { M32(ARG(1)) = (uint32_t)B->pan; RET(0, 2); }
+ SHIM(dsb_GetFrequency) { M32(ARG(1)) = B->freq ? B->freq : (uint32_t)B->rate; RET(0, 2); }
+ SHIM(dsb_GetStatus) {
+     DSBuf *b = B;
+-    M32(ARG(1)) = (b->playing ? 1u : 0u) | (b->playing && b->looping ? 4u : 0u);
++    SDL_LockMutex(g_mix_lock);
++    uint32_t status = (b->playing ? 1u : 0u) | (b->playing && b->looping ? 4u : 0u);
++    SDL_UnlockMutex(g_mix_lock);
++    M32(ARG(1)) = status;
+     RET(0, 2);
+ }
+ SHIM(dsb_Initialize) { RET(0x88780082u, 3); } /* DSERR_ALREADYINITIALIZED */
+@@ -249,6 +276,123 @@ static const ShimFn k_dsb_fns[] = {
+     shim_dsb_Restore, shim_dsb_SetFX, shim_dsb_AcquireResources, shim_dsb_GetObjectInPath,
+ };
+ 
++/* Spatial interfaces retain DirectSound's parameters and deferred updates.
++ * Playback currently uses the existing stereo mixer. */
++#define SPATIAL ((DSBuf *)hcom_host(ARG(0)))
++SHIM(ds3d_QueryInterface) {
++    DSBuf *b = SPATIAL;
++    uint32_t guest = ARG(0);
++    if (guid_eq(ARG(1), b->primary ? iid_listener : iid_spatial_buffer)) {
++        M32(ARG(2)) = guest;
++        hcom_addref(guest);
++        RET(0, 3);
++    }
++    M32(c->r[4] + 4) = b->guest;
++    shim_dsb_QueryInterface(c);
++}
++SHIM(ds3d_Release) {
++    DSBuf *b = SPATIAL;
++    uint32_t left;
++    if (hcom_release(ARG(0), &left)) {
++        b->spatial_iface = 0;
++        if (hcom_release(b->guest, NULL)) buf_destroy(b);
++    }
++    RET(left, 1);
++}
++
++static void spatial_set(DSBuf *b, unsigned offset, unsigned count, const void *values, int deferred) {
++    uint32_t mask = ((1u << count) - 1) << offset;
++    if (deferred) {
++        memcpy(b->spatial_pending + offset, values, count * sizeof(uint32_t));
++        b->spatial_dirty |= mask;
++    } else {
++        memcpy(b->spatial_params + offset, values, count * sizeof(uint32_t));
++        b->spatial_dirty &= ~mask;
++    }
++}
++
++#define SPATIAL_GET(prefix, name, offset, count) \
++    SHIM(prefix##_Get##name) { memcpy(MEM + ARG(1), SPATIAL->spatial_params + offset, (count) * 4); RET(0, 2); }
++#define SPATIAL_SET(prefix, name, offset, count) \
++    SHIM(prefix##_Set##name) { \
++        uint32_t values[count]; \
++        for (unsigned i = 0; i < (count); i++) values[i] = ARG(1 + i); \
++        spatial_set(SPATIAL, offset, count, values, ARG(1 + (count)) == 1); \
++        RET(0, 2 + (count)); \
++    }
++SPATIAL_GET(ds3d, AllParameters, 0, 16)
++SPATIAL_GET(ds3d, Position, 1, 3)
++SPATIAL_GET(ds3d, Velocity, 4, 3)
++SPATIAL_GET(dsl, DistanceFactor, 13, 1)
++SPATIAL_GET(dsl, RolloffFactor, 14, 1)
++SPATIAL_GET(dsl, DopplerFactor, 15, 1)
++SPATIAL_SET(ds3d, Position, 1, 3)
++SPATIAL_SET(ds3d, Velocity, 4, 3)
++SPATIAL_SET(dsl, Orientation, 7, 6)
++SPATIAL_SET(dsl, DistanceFactor, 13, 1)
++SPATIAL_SET(dsl, RolloffFactor, 14, 1)
++SPATIAL_SET(dsl, DopplerFactor, 15, 1)
++SPATIAL_GET(ds3b, ConeOrientation, 9, 3)
++SPATIAL_GET(ds3b, ConeOutsideVolume, 12, 1)
++SPATIAL_GET(ds3b, MinDistance, 13, 1)
++SPATIAL_GET(ds3b, MaxDistance, 14, 1)
++SPATIAL_GET(ds3b, Mode, 15, 1)
++SPATIAL_SET(ds3b, ConeAngles, 7, 2)
++SPATIAL_SET(ds3b, ConeOrientation, 9, 3)
++SPATIAL_SET(ds3b, ConeOutsideVolume, 12, 1)
++SPATIAL_SET(ds3b, MinDistance, 13, 1)
++SPATIAL_SET(ds3b, MaxDistance, 14, 1)
++SPATIAL_SET(ds3b, Mode, 15, 1)
++#undef SPATIAL_GET
++#undef SPATIAL_SET
++
++SHIM(dsl_GetOrientation) {
++    DSBuf *b = SPATIAL;
++    memcpy(MEM + ARG(1), b->spatial_params + 7, 12);
++    memcpy(MEM + ARG(2), b->spatial_params + 10, 12);
++    RET(0, 3);
++}
++SHIM(ds3b_GetConeAngles) {
++    M32(ARG(1)) = SPATIAL->spatial_params[7];
++    M32(ARG(2)) = SPATIAL->spatial_params[8];
++    RET(0, 3);
++}
++SHIM(ds3d_SetAllParameters) {
++    spatial_set(SPATIAL, 1, 15, MEM + ARG(1) + 4, ARG(2) == 1);
++    RET(0, 3);
++}
++static void spatial_commit(DSBuf *b) {
++    for (unsigned i = 1; i < 16; i++)
++        if (b->spatial_dirty & (1u << i)) b->spatial_params[i] = b->spatial_pending[i];
++    b->spatial_dirty = 0;
++}
++SHIM(dsl_CommitDeferredSettings) {
++    SDL_LockMutex(g_mix_lock);
++    for (int i = 0; i < MAX_BUFFERS; i++)
++        if (g_bufs[i] && g_bufs[i]->spatial_dirty) spatial_commit(g_bufs[i]);
++    SDL_UnlockMutex(g_mix_lock);
++    RET(0, 1);
++}
++#undef SPATIAL
++
++static const ShimFn k_listener_fns[] = {
++    shim_ds3d_QueryInterface, shim_dsb_AddRef, shim_ds3d_Release,
++    shim_ds3d_GetAllParameters, shim_dsl_GetDistanceFactor, shim_dsl_GetDopplerFactor,
++    shim_dsl_GetOrientation, shim_ds3d_GetPosition, shim_dsl_GetRolloffFactor, shim_ds3d_GetVelocity,
++    shim_ds3d_SetAllParameters, shim_dsl_SetDistanceFactor, shim_dsl_SetDopplerFactor,
++    shim_dsl_SetOrientation, shim_ds3d_SetPosition, shim_dsl_SetRolloffFactor, shim_ds3d_SetVelocity,
++    shim_dsl_CommitDeferredSettings,
++};
++static const ShimFn k_spatial_buffer_fns[] = {
++    shim_ds3d_QueryInterface, shim_dsb_AddRef, shim_ds3d_Release,
++    shim_ds3d_GetAllParameters, shim_ds3b_GetConeAngles, shim_ds3b_GetConeOrientation,
++    shim_ds3b_GetConeOutsideVolume, shim_ds3b_GetMaxDistance, shim_ds3b_GetMinDistance,
++    shim_ds3b_GetMode, shim_ds3d_GetPosition, shim_ds3d_GetVelocity,
++    shim_ds3d_SetAllParameters, shim_ds3b_SetConeAngles, shim_ds3b_SetConeOrientation,
++    shim_ds3b_SetConeOutsideVolume, shim_ds3b_SetMaxDistance, shim_ds3b_SetMinDistance,
++    shim_ds3b_SetMode, shim_ds3d_SetPosition, shim_ds3d_SetVelocity,
++};
++
+ /* ---------------- IDirectSound8 ---------------- */
+ SHIM(ds_QueryInterface) { hcom_addref(ARG(0)); M32(ARG(2)) = ARG(0); RET(0, 3); }
+ SHIM(ds_AddRef) { RET(hcom_addref(ARG(0)), 1); }
+@@ -260,6 +404,15 @@ SHIM(ds_CreateSoundBuffer) {
+     b->d->refs = 1;
+     b->flags = M32(desc + 4);
+     b->primary = (b->flags & 1) != 0;
++    b->spatial_params[0] = sizeof(b->spatial_params);
++    b->spatial_params[13] = 0x3f800000u; /* listener distance factor / buffer minimum distance */
++    if (b->primary) {
++        b->spatial_params[9] = b->spatial_params[11] = 0x3f800000u; /* front +Z, top +Y */
++        b->spatial_params[14] = b->spatial_params[15] = 0x3f800000u;
++    } else {
++        b->spatial_params[7] = b->spatial_params[8] = 360;
++        b->spatial_params[14] = 0x4e6e6b28u; /* 1e9f */
++    }
+     b->channels = 2; b->bits = 16; b->rate = 44100;
+     uint32_t wfx = M32(desc + 16);
+     if (wfx) { b->channels = M16(wfx + 2); b->rate = (int)M32(wfx + 4); b->bits = M16(wfx + 14); }
+@@ -283,9 +436,12 @@ SHIM(ds_GetCaps) {
+ }
+ SHIM(ds_DuplicateSoundBuffer) {
+     DSBuf *src = hcom_host(ARG(1));
++    if (src->primary) RET(0x88780032u, 3); /* DSERR_INVALIDCALL */
+     DSBuf *b = calloc(1, sizeof *b);
+     *b = *src;
+     b->d->refs++;
++    b->spatial_iface = 0;
++    b->spatial_dirty = 0;
+     b->playing = 0;
+     b->pos = 0;
+     M32(ARG(2)) = buf_register(b);
+@@ -309,6 +465,10 @@ SHIM(DirectSoundCreate8) {
+     if (!init) {
+         hcom_class_init(&k_ds8, "IDirectSound8", k_ds_fns, sizeof k_ds_fns / sizeof k_ds_fns[0]);
+         hcom_class_init(&k_dsb, "IDirectSoundBuffer8", k_dsb_fns, sizeof k_dsb_fns / sizeof k_dsb_fns[0]);
++        hcom_class_init(&k_listener, "IDirectSound3DListener", k_listener_fns,
++                        sizeof k_listener_fns / sizeof k_listener_fns[0]);
++        hcom_class_init(&k_spatial_buffer, "IDirectSound3DBuffer", k_spatial_buffer_fns,
++                        sizeof k_spatial_buffer_fns / sizeof k_spatial_buffer_fns[0]);
+         audio_open();
+         init = 1;
+     }
 diff --git a/runtime/game.h b/runtime/game.h
 index 6d17a96..3282f1e 100644
 --- a/runtime/game.h
@@ -381,10 +626,78 @@ index 6d17a96..3282f1e 100644
  #define GAME_EXE       "LEGOMARVEL.exe"
  #define DLL_D3DX9      "d3dx9_43.dll"
 diff --git a/runtime/heap.c b/runtime/heap.c
-index 34944fb..531039f 100644
+index 34944fb..f8fb5a9 100644
 --- a/runtime/heap.c
 +++ b/runtime/heap.c
-@@ -95,14 +95,28 @@ uint32_t gmalloc(uint32_t n) {
+@@ -4,7 +4,9 @@
+  * [GUEST_HEAP_BASE, GUEST_HEAP_END). Block layout (all guest memory):
+  *   +0 prev block size | free bit (bit0 of +4)
+  *   +4 this block size | flags
+- *   +8 payload (16-byte aligned); free blocks store next/prev links here
++ *   +8 payload (16-byte aligned)
++ * Free-list links stay in host memory so the guest cannot overwrite them
++ * through a pointer to a freed payload.
+  */
+ #include "rt.h"
+ #include <string.h>
+@@ -14,17 +16,27 @@
+ #define MINBLK 32u
+ #define NBINS 48
+ #define F_USED 1u
++#define HEAP_SLOTS ((GUEST_HEAP_END - GUEST_HEAP_BASE) / 16u)
+ 
+ static pthread_mutex_t g_heap_lock = PTHREAD_MUTEX_INITIALIZER;
+ static uint32_t g_top = GUEST_HEAP_BASE + 8; /* first block header; payload 16-aligned */
+ static uint32_t g_last_block = 0;
+ static uint32_t g_bins[NBINS];
++typedef struct { uint32_t next, prev; } FreeLinks;
++static FreeLinks *g_free_links;
++static uint8_t g_live_blocks[HEAP_SLOTS / 8];
+ 
+ #define BSIZE(b) (M32((b) + 4) & ~15u)
+ #define BUSED(b) (M32((b) + 4) & F_USED)
+ #define BPREV(b) (M32(b))
+-#define NEXTF(b) M32((b) + 8)
+-#define PREVF(b) M32((b) + 12)
++#define BLOCK_INDEX(b) (((b) - GUEST_HEAP_BASE) / 16u)
++#define NEXTF(b) g_free_links[BLOCK_INDEX(b)].next
++#define PREVF(b) g_free_links[BLOCK_INDEX(b)].prev
++
++static void set_live(uint32_t block) {
++    uint32_t index = BLOCK_INDEX(block);
++    g_live_blocks[index / 8] |= 1u << (index % 8);
++}
+ 
+ static int bin_of(uint32_t sz) {
+     /* 16-byte classes up to 512, then logarithmic */
+@@ -60,6 +72,11 @@ uint32_t gmalloc(uint32_t n) {
+     if (need < MINBLK) need = MINBLK;
+     if (n > 0x7FFFFFFF) return 0;
+     pthread_mutex_lock(&g_heap_lock);
++    if (!g_free_links) {
++        g_free_links = mmap(NULL, HEAP_SLOTS * sizeof(*g_free_links), PROT_READ | PROT_WRITE,
++                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++        if (g_free_links == MAP_FAILED) rt_fatal("cannot reserve guest heap bookkeeping");
++    }
+     for (int k = bin_of(need); k < NBINS; k++) {
+         for (uint32_t b = g_bins[k]; b; b = NEXTF(b)) {
+             uint32_t sz = BSIZE(b);
+@@ -75,6 +92,7 @@ uint32_t gmalloc(uint32_t n) {
+             } else {
+                 set_block(b, sz, 1);
+             }
++            set_live(b);
+             pthread_mutex_unlock(&g_heap_lock);
+             return b + HDR;
+         }
+@@ -89,20 +107,38 @@ uint32_t gmalloc(uint32_t n) {
+     g_top += need;
+     set_block(b, need, 1);
+     g_last_block = b;
++    set_live(b);
+     pthread_mutex_unlock(&g_heap_lock);
+     return b + HDR;
+ }
  
  void gfree(uint32_t p) {
      if (!p) return;
@@ -394,14 +707,18 @@ index 34944fb..531039f 100644
 +    }
      pthread_mutex_lock(&g_heap_lock);
      uint32_t b = p - HDR;
+-    if (!BUSED(b)) {
 +    if (b >= g_top) {
-+        pthread_mutex_unlock(&g_heap_lock);
+         pthread_mutex_unlock(&g_heap_lock);
+-        LOG("double free of %08x", p);
 +        LOG("free of address above the guest heap: %08x", p);
 +        return;
 +    }
-     if (!BUSED(b)) {
-         pthread_mutex_unlock(&g_heap_lock);
-         LOG("double free of %08x", p);
++    uint32_t index = BLOCK_INDEX(b);
++    uint8_t mask = 1u << (index % 8);
++    if (!(g_live_blocks[index / 8] & mask) || !BUSED(b)) {
++        pthread_mutex_unlock(&g_heap_lock);
++        LOG("free of inactive guest heap block: %08x", p);
          return;
      }
      uint32_t sz = BSIZE(b);
@@ -410,6 +727,7 @@ index 34944fb..531039f 100644
 +        LOG("free of invalid guest heap block: %08x", p);
 +        return;
 +    }
++    g_live_blocks[index / 8] &= (uint8_t)~mask;
      /* merge with next */
      uint32_t nx = b + sz;
      if (nx < g_top && !BUSED(nx)) {
@@ -453,7 +771,7 @@ index 7959c08..85a3e3c 100644
      strcpy((char *)MEM + g_env, "OS=Windows_NT");
      g_envw = m + 0x1200;
 diff --git a/runtime/main.c b/runtime/main.c
-index 051bb20..9e5f7d7 100644
+index 051bb20..e9f9d0f 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
 @@ -96,8 +96,7 @@ static uint32_t load_pe(const char *path, uint32_t want_base, const char *modnam
@@ -510,7 +828,19 @@ index 051bb20..9e5f7d7 100644
      if (missing[0])
          rt_fatal("missing from %s: %s (the DLLs may also sit in a redist subfolder)", g_game_dir, missing);
  }
-@@ -465,7 +469,11 @@ int main(int argc, char **argv) {
+@@ -422,6 +426,11 @@ int main(int argc, char **argv) {
+             mkdir(base, 0777);
+             mkdir(g_save_dir, 0777);
+             snprintf(logp, sizeof logp, "%s/log.txt", base);
++#ifdef GAME_NEW_VEGAS
++            char previous[1100];
++            snprintf(previous, sizeof previous, "%s/log.previous.txt", base);
++            rename(logp, previous);
++#endif
+             if (freopen(logp, "w", stderr)) setvbuf(stderr, NULL, _IOLBF, 0);
+             if (!env) g_log_level = 1;
+         }
+@@ -465,7 +474,11 @@ int main(int argc, char **argv) {
      int ndll = 0;
      for (; g_dll_modules[ndll]; ndll++)
          dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]);
@@ -522,7 +852,7 @@ index 051bb20..9e5f7d7 100644
      extern void touch_setup_guest(void);
      touch_setup_guest();
      { extern void hud_screen_setup_guest(void); hud_screen_setup_guest(); }
-@@ -477,6 +485,7 @@ int main(int argc, char **argv) {
+@@ -477,6 +490,7 @@ int main(int argc, char **argv) {
      /* push a return address that ends the process when main returns */
      c->r[4] -= 4;
      M32(c->r[4]) = 0;
@@ -530,8 +860,28 @@ index 051bb20..9e5f7d7 100644
      rt_call(c, g_entry);
      LOG("entry returned eax=%u", c->r[0]);
      return (int)c->r[0];
+diff --git a/runtime/marvel_shims.c b/runtime/marvel_shims.c
+index be4496b..d2a06f1 100644
+--- a/runtime/marvel_shims.c
++++ b/runtime/marvel_shims.c
+@@ -175,6 +175,7 @@ static void steam_tables(void) {
+     g_steam[4].impl = k_rs; g_steam[4].nimpl = sizeof k_rs / sizeof k_rs[0];
+ }
+ SHIM(SteamAPI_Init) { LOG("SteamAPI_Init: offline stub"); RETC(1); }
++SHIM(SteamAPI_IsSteamRunning) { RETC(0); }
+ SHIM(SteamAPI_Shutdown) { RETC(0); }
+ SHIM(SteamAPI_RunCallbacks) { RETC(0); }
+ SHIM(SteamAPI_RegisterCallback) { RETC(0); }
+@@ -249,6 +250,7 @@ SHIM(AVIStreamRelease) { RET(0, 1); }
+ static const ShimDef defs[] = {
+ #define S(d, n) {d, #n, shim_##n},
+     S("steam_api.dll", SteamAPI_RestartAppIfNecessary) S("steam_api.dll", SteamAPI_Init)
++    S("steam_api.dll", SteamAPI_IsSteamRunning)
+     S("steam_api.dll", SteamAPI_Shutdown) S("steam_api.dll", SteamAPI_RunCallbacks)
+     S("steam_api.dll", SteamAPI_RegisterCallback) S("steam_api.dll", SteamAPI_UnregisterCallback)
+     S("steam_api.dll", SteamUser) S("steam_api.dll", SteamApps) S("steam_api.dll", SteamUtils)
 diff --git a/runtime/misc.c b/runtime/misc.c
-index 279ba0e..e9983ac 100644
+index 279ba0e..66da463 100644
 --- a/runtime/misc.c
 +++ b/runtime/misc.c
 @@ -1,18 +1,46 @@
@@ -664,7 +1014,18 @@ index 279ba0e..e9983ac 100644
  
  /* ---- COM ---- */
  SHIM(CoInitialize) { RET(0, 1); }
-@@ -143,6 +243,7 @@ static const ShimDef defs[] = {
+@@ -41,6 +141,10 @@ SHIM(CoCreateInstance) {
+     extern int xaudio2_create(uint32_t clsid, uint32_t *out);
+     uint32_t obj;
+     if (ARG(4) && xaudio2_create(ARG(0), &obj)) { M32(ARG(4)) = obj; RET(0, 5); }
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++    extern int dshow_audio_create(uint32_t clsid, uint32_t iid, uint32_t *out);
++    if (ARG(4) && dshow_audio_create(ARG(0), ARG(3), &obj)) { M32(ARG(4)) = obj; RET(0, 5); }
++#endif
+     LOG("CoCreateInstance -> E_NOINTERFACE");
+     if (ARG(4)) M32(ARG(4)) = 0;
+     RET(0x80004002u, 5);
+@@ -143,6 +247,7 @@ static const ShimDef defs[] = {
      {"SHELL32.dll", "SHGetFolderPathA", shim_SHGetFolderPathA},
      {"SHELL32.dll", "SHCreateDirectoryExA", shim_SHCreateDirectoryExA},
      {"SHELL32.dll", "ShellExecuteA", shim_ShellExecuteA},
@@ -720,20 +1081,68 @@ index 387f53d..f2001e8 100644
  const uint32_t g_dll_bases[] = {0x08000000u, 0x09000000u, 0};
 -#endif /* GAME_SKYRIM */
 +#endif
+diff --git a/runtime/shims.c b/runtime/shims.c
+index 77aebbc..ae4ef5d 100644
+--- a/runtime/shims.c
++++ b/runtime/shims.c
+@@ -89,6 +89,7 @@ uint32_t rt_import(const char *dll, const char *name) {
+ void k32_init(void);
+ void user32_init(void);
+ void misc_init(void);
++void mmio_init(void);
+ void input_init(void);
+ void d3d9_init(void);
+ void dinput_init(void);
+@@ -97,11 +98,15 @@ void msvcrt_init(void);
+ void marvel_shims_init(void);
+ void skyrim_shims_init(void);
+ void xaudio2_init(void);
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++void dshow_audio_init(void);
++#endif
+ 
+ void rt_init_shims(void) {
+     k32_init();
+     user32_init();
+     misc_init();
++    mmio_init();
+     input_init();
+     d3d9_init();
+     dinput_init();
+@@ -110,4 +115,7 @@ void rt_init_shims(void) {
+     marvel_shims_init();
+     skyrim_shims_init();
+     xaudio2_init();
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++    dshow_audio_init();
++#endif
+ }
 diff --git a/runtime/skyrim_shims.c b/runtime/skyrim_shims.c
-index b592409..5abe942 100644
+index b592409..0cb80f6 100644
 --- a/runtime/skyrim_shims.c
 +++ b/runtime/skyrim_shims.c
-@@ -160,6 +160,9 @@ SHIM(GetPrivateProfileStringA) {
+@@ -159,8 +159,19 @@ SHIM(GetPrivateProfileStringA) {
+         free(tmp);
      } else {
          const char *v = f ? ini_find(f, app, key) : NULL;
-         if (!v) v = def ? def : "";
+-        if (!v) v = def ? def : "";
+-        r = put_str(buf, size, v, strlen(v), 0);
++        size_t len = v ? strlen(v) : 0;
++        if (len >= 2 && (v[0] == '\'' || v[0] == '"') && v[len - 1] == v[0]) {
++            v++;
++            len -= 2;
++        }
++        if (!v) {
++            v = def ? def : "";
++            len = strlen(v);
++        }
 +        if (!strcasecmp(key, "sD3DDevice")) {
 +            TRACE("INI [%s] %s from %s: %s", app, key, f ? f->path : "(no file)", v);
 +        }
-         r = put_str(buf, size, v, strlen(v), 0);
++        r = put_str(buf, size, v, len, 0);
      }
      pthread_mutex_unlock(&g_ini_lock);
+     RET(r, 6);
 diff --git a/runtime/touch.cpp b/runtime/touch.cpp
 index 1267073..4b21874 100644
 --- a/runtime/touch.cpp
@@ -836,3 +1245,499 @@ index 76ec6d1..b14b19a 100644
  #undef S
  #define S(n) {"GDI32.dll", #n, shim_##n},
      S(CreateDCA) S(DeleteDC) S(DeleteObject) S(ExtEscape)
+diff --git a/runtime/dshow_audio.c b/runtime/dshow_audio.c
+new file mode 100644
+index 0000000..07cd91b
+--- /dev/null
++++ b/runtime/dshow_audio.c
+@@ -0,0 +1,286 @@
++/* DirectShow audio graph for New Vegas's IAsyncReader source pins on Android. */
++#include "hcom.h"
++
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++#include <SDL2/SDL.h>
++#include <errno.h>
++#include <jni.h>
++#include <string.h>
++#include <unistd.h>
++
++enum { GRAPH, CONTROL, POSITION, AUDIO, EVENT, INTERFACES };
++static HComClass classes[INTERFACES];
++static const uint8_t clsid_graph[] = {
++    0xb3, 0xeb, 0x36, 0xe4, 0x4f, 0x52, 0xce, 0x11, 0x9f, 0x53, 0, 0x20, 0xaf, 0x0b, 0xa7, 0x70
++};
++static const uint8_t iid_unknown[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46 };
++#define FILTER_IID(first) { first, 0x68, 0xa8, 0x56, 0xd4, 0x0a, 0xce, 0x11, 0xb0, 0x3a, 0, 0x20, 0xaf, 0x0b, 0xa7, 0x70 }
++static const uint8_t iid_graph[] = FILTER_IID(0x9f);
++static const uint8_t iid_reader[] = FILTER_IID(0xaa);
++static const uint8_t interfaces[][16] = {
++    FILTER_IID(0xa9), FILTER_IID(0xb1), FILTER_IID(0xb2), FILTER_IID(0xb3), FILTER_IID(0xb6),
++};
++#undef FILTER_IID
++
++typedef struct {
++    uint32_t object[INTERFACES], refs;
++    jobject player;
++    unsigned running, completion_sent;
++    int32_t volume;
++} AudioGraph;
++
++static int java_failed(JNIEnv *env) {
++    if (!(*env)->ExceptionCheck(env)) return 0;
++    (*env)->ExceptionClear(env);
++    return 1;
++}
++
++static void player_release(jobject player) {
++    if (!player) return;
++    JNIEnv *env = SDL_AndroidGetJNIEnv();
++    if (!env) return;
++    jclass type = (*env)->GetObjectClass(env, player);
++    jmethodID release = (*env)->GetMethodID(env, type, "release", "()V");
++    if (!java_failed(env) && release) (*env)->CallVoidMethod(env, player, release);
++    java_failed(env);
++    (*env)->DeleteLocalRef(env, type);
++    (*env)->DeleteGlobalRef(env, player);
++}
++
++static jobject player_prepare(int fd) {
++    JNIEnv *env = SDL_AndroidGetJNIEnv();
++    if (!env || (*env)->PushLocalFrame(env, 8) < 0) return NULL;
++    jobject result = NULL, descriptor = NULL, player = NULL;
++    jclass descriptor_class = (*env)->FindClass(env, "android/os/ParcelFileDescriptor");
++    jclass player_class = (*env)->FindClass(env, "android/media/MediaPlayer");
++    if (java_failed(env) || !descriptor_class || !player_class) goto done;
++    jmethodID from_fd = (*env)->GetStaticMethodID(env, descriptor_class, "fromFd", "(I)Landroid/os/ParcelFileDescriptor;");
++    jmethodID get_fd = (*env)->GetMethodID(env, descriptor_class, "getFileDescriptor", "()Ljava/io/FileDescriptor;");
++    jmethodID close_fd = (*env)->GetMethodID(env, descriptor_class, "close", "()V");
++    jmethodID create = (*env)->GetMethodID(env, player_class, "<init>", "()V");
++    jmethodID source = (*env)->GetMethodID(env, player_class, "setDataSource", "(Ljava/io/FileDescriptor;)V");
++    jmethodID prepare = (*env)->GetMethodID(env, player_class, "prepare", "()V");
++    jmethodID release = (*env)->GetMethodID(env, player_class, "release", "()V");
++    if (java_failed(env) || !from_fd || !get_fd || !close_fd || !create || !source || !prepare || !release)
++        goto done;
++    descriptor = (*env)->CallStaticObjectMethod(env, descriptor_class, from_fd, (jint)fd);
++    if (java_failed(env) || !descriptor) goto done;
++    jobject file = (*env)->CallObjectMethod(env, descriptor, get_fd);
++    if (!java_failed(env) && file) {
++        player = (*env)->NewObject(env, player_class, create);
++        if (!java_failed(env) && player) {
++            (*env)->CallVoidMethod(env, player, source, file);
++            if (!java_failed(env)) {
++                (*env)->CallVoidMethod(env, player, prepare);
++                if (!java_failed(env)) result = (*env)->NewGlobalRef(env, player);
++            }
++        }
++    }
++    java_failed(env);
++    (*env)->CallVoidMethod(env, descriptor, close_fd);
++    java_failed(env);
++    if (player && !result) (*env)->CallVoidMethod(env, player, release);
++done:
++    java_failed(env);
++    (*env)->PopLocalFrame(env, NULL);
++    return result;
++}
++
++static int player_call(AudioGraph *graph, const char *name, const char *signature,
++                       const jvalue *args, int *value) {
++    if (!graph->player) return 0;
++    JNIEnv *env = SDL_AndroidGetJNIEnv();
++    if (!env) return 0;
++    jclass type = (*env)->GetObjectClass(env, graph->player);
++    jmethodID method = (*env)->GetMethodID(env, type, name, signature);
++    (*env)->DeleteLocalRef(env, type);
++    if (java_failed(env) || !method) return 0;
++    if (signature[2] == 'I' && value) *value = (*env)->CallIntMethodA(env, graph->player, method, args);
++    else if (signature[2] == 'Z' && value) *value = (*env)->CallBooleanMethodA(env, graph->player, method, args);
++    else (*env)->CallVoidMethodA(env, graph->player, method, args);
++    return !java_failed(env);
++}
++
++static uint32_t guest_com(CPU *c, unsigned slot, int count, const uint32_t *args) {
++    return rt_invoke(c, M32(M32(args[0]) + 4 * slot), count, args);
++}
++
++static int write_audio(int fd, const uint8_t *data, size_t count) {
++    while (count) {
++        ssize_t bytes = write(fd, data, count);
++        if (bytes < 0 && errno == EINTR) continue;
++        if (bytes <= 0) return 0;
++        data += bytes;
++        count -= (size_t)bytes;
++    }
++    return 1;
++}
++
++static jobject render_pin(CPU *c, uint32_t pin) {
++    const uint32_t capacity = 65536;
++    uint32_t scratch = gmalloc(capacity + 32);
++    memcpy(MEM + scratch, iid_reader, 16);
++    M32(scratch + 16) = 0;
++    uint32_t query[] = { pin, scratch, scratch + 16 };
++    uint32_t result = guest_com(c, 0, 3, query), reader = M32(scratch + 16);
++    if (result || !reader) {
++        gfree(scratch);
++        LOG("dshow: audio pin did not expose IAsyncReader (%08x)", result);
++        return NULL;
++    }
++    uint32_t length_args[] = { reader, scratch, scratch + 8 };
++    memset(MEM + scratch, 0, 16);
++    result = guest_com(c, 8, 3, length_args);
++    uint64_t length = M32(scratch) | ((uint64_t)M32(scratch + 4) << 32);
++    char temporary[1100];
++    snprintf(temporary, sizeof temporary, "%s/music-XXXXXX", g_save_dir);
++    int fd = !result && length && length <= INT32_MAX ? mkstemp(temporary) : -1;
++    jobject player = NULL;
++    if (fd >= 0) {
++        unlink(temporary);
++        uint32_t offset = 0;
++        uint32_t data = scratch + 32;
++        while (offset < length) {
++            uint32_t count = length - offset < capacity ? (uint32_t)(length - offset) : capacity;
++            uint32_t read_args[] = { reader, offset, 0, count, data };
++            if (guest_com(c, 7, 5, read_args) || !write_audio(fd, MEM + data, count)) break;
++            offset += count;
++        }
++        if (offset == length && lseek(fd, 0, SEEK_SET) == 0) player = player_prepare(fd);
++        close(fd);
++    }
++    uint32_t release_args[] = { reader };
++    guest_com(c, 2, 1, release_args);
++    gfree(scratch);
++    if (player) LOG("dshow: prepared %llu bytes of game audio", (unsigned long long)length);
++    else LOG("dshow: could not prepare audio from the source pin (%08x)", result);
++    return player;
++}
++
++#define AUDIO_GRAPH ((AudioGraph *)hcom_host(ARG(0)))
++SHIM(audio_graph_query) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    uint32_t iid = ARG(1), out = ARG(2);
++    int type = -1;
++    if (guid_eq(iid, iid_unknown) || guid_eq(iid, iid_graph)) type = GRAPH;
++    for (int i = 0; type < 0 && i < INTERFACES; i++)
++        if (guid_eq(iid, interfaces[i])) type = i;
++    M32(out) = 0;
++    if (type < 0) RET(E_NOINTERFACE_, 3);
++    if (!graph->object[type]) graph->object[type] = hcom_new(&classes[type], graph);
++    M32(out) = graph->object[type];
++    ++graph->refs;
++    RET(0, 3);
++}
++SHIM(audio_graph_ref) { RET(++AUDIO_GRAPH->refs, 1); }
++SHIM(audio_graph_unref) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    uint32_t left = --graph->refs;
++    if (!left) {
++        player_release(graph->player);
++        for (int i = 0; i < INTERFACES; i++)
++            if (graph->object[i]) hcom_release(graph->object[i], NULL);
++        free(graph);
++    }
++    RET(left, 1);
++}
++SHIM(audio_graph_bind_source) { RET(ARG(1) ? 0 : E_FAIL_, 3); }
++SHIM(audio_graph_render) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    if (!ARG(1)) RET(E_FAIL_, 2);
++    jobject player = render_pin(c, ARG(1));
++    if (!player) RET(E_FAIL_, 2);
++    player_release(graph->player);
++    graph->player = player;
++    graph->running = graph->completion_sent = 0;
++    RET(0, 2);
++}
++SHIM(audio_graph_run) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    if (!player_call(graph, "start", "()V", NULL, NULL)) RET(E_FAIL_, 1);
++    graph->running = 1;
++    graph->completion_sent = 0;
++    static int reported;
++    if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED)) LOG("dshow: started Android music playback");
++    RET(0, 1);
++}
++SHIM(audio_graph_pause) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    if (graph->running && !player_call(graph, "pause", "()V", NULL, NULL)) RET(E_FAIL_, 1);
++    graph->running = 0;
++    RET(0, 1);
++}
++SHIM(audio_graph_stop) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    if (graph->running) player_call(graph, "pause", "()V", NULL, NULL);
++    graph->running = 0;
++    RET(0, 1);
++}
++SHIM(audio_graph_duration) {
++    int ms;
++    if (!player_call(AUDIO_GRAPH, "getDuration", "()I", NULL, &ms)) RET(E_FAIL_, 2);
++    MF64(ARG(1)) = ms / 1000.0;
++    RET(0, 2);
++}
++SHIM(audio_graph_seek) {
++    double time = MF64(c->r[4] + 8);
++    if (!(time >= 0.0 && time <= INT32_MAX / 1000.0)) RET(E_FAIL_, 3);
++    jvalue offset = { .i = (jint)(time * 1000.0) };
++    int ok = player_call(AUDIO_GRAPH, "seekTo", "(I)V", &offset, NULL);
++    RET(ok ? 0 : E_FAIL_, 3);
++}
++SHIM(audio_graph_position) {
++    int ms;
++    if (!player_call(AUDIO_GRAPH, "getCurrentPosition", "()I", NULL, &ms)) RET(E_FAIL_, 2);
++    MF64(ARG(1)) = ms / 1000.0;
++    RET(0, 2);
++}
++SHIM(audio_graph_volume) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    int32_t volume = (int32_t)ARG(1);
++    float gain = volume <= -10000 ? 0 : powf(10.0f, fminf(volume, 0) / 2000.0f);
++    jvalue stereo[] = { { .f = gain }, { .f = gain } };
++    if (!player_call(graph, "setVolume", "(FF)V", stereo, NULL)) RET(E_FAIL_, 2);
++    graph->volume = volume;
++    RET(0, 2);
++}
++SHIM(audio_graph_get_volume) { M32(ARG(1)) = (uint32_t)AUDIO_GRAPH->volume; RET(0, 2); }
++SHIM(audio_graph_event) {
++    AudioGraph *graph = AUDIO_GRAPH;
++    int playing;
++    if (!graph->running || graph->completion_sent ||
++        !player_call(graph, "isPlaying", "()Z", NULL, &playing) || playing) RET(0x80004004u, 5);
++    M32(ARG(1)) = 1; /* EC_COMPLETE */
++    M32(ARG(2)) = 0;
++    M32(ARG(3)) = 0;
++    graph->completion_sent = 1;
++    RET(0, 5);
++}
++SHIM(audio_graph_free_event) { RET(0, 4); }
++#undef AUDIO_GRAPH
++
++#define UNKNOWN_FNS shim_audio_graph_query, shim_audio_graph_ref, shim_audio_graph_unref
++static const ShimFn graph_fns[] = { UNKNOWN_FNS, [3] = shim_audio_graph_bind_source, [12] = shim_audio_graph_render };
++static const ShimFn control_fns[] = { UNKNOWN_FNS, [7] = shim_audio_graph_run, [8] = shim_audio_graph_pause, [9] = shim_audio_graph_stop };
++static const ShimFn position_fns[] = { UNKNOWN_FNS, [7] = shim_audio_graph_duration, [8] = shim_audio_graph_seek, [9] = shim_audio_graph_position };
++static const ShimFn audio_fns[] = { UNKNOWN_FNS, [7] = shim_audio_graph_volume, [8] = shim_audio_graph_get_volume };
++static const ShimFn event_fns[] = { UNKNOWN_FNS, [8] = shim_audio_graph_event, [12] = shim_audio_graph_free_event };
++#undef UNKNOWN_FNS
++
++int dshow_audio_create(uint32_t clsid, uint32_t iid, uint32_t *out) {
++    if (!clsid || !iid || !guid_eq(clsid, clsid_graph) || !guid_eq(iid, iid_graph)) return 0;
++    AudioGraph *graph = calloc(1, sizeof *graph);
++    if (!graph) return 0;
++    graph->refs = 1;
++    *out = graph->object[GRAPH] = hcom_new(&classes[GRAPH], graph);
++    return 1;
++}
++
++void dshow_audio_init(void) {
++    hcom_class_init(&classes[GRAPH], "IGraphBuilder", graph_fns, sizeof graph_fns / sizeof *graph_fns);
++    hcom_class_init(&classes[CONTROL], "IMediaControl", control_fns, sizeof control_fns / sizeof *control_fns);
++    hcom_class_init(&classes[POSITION], "IMediaPosition", position_fns, sizeof position_fns / sizeof *position_fns);
++    hcom_class_init(&classes[AUDIO], "IBasicAudio", audio_fns, sizeof audio_fns / sizeof *audio_fns);
++    hcom_class_init(&classes[EVENT], "IMediaEvent", event_fns, sizeof event_fns / sizeof *event_fns);
++}
++#endif
+diff --git a/runtime/mmio.c b/runtime/mmio.c
+new file mode 100644
+index 0000000..2ce59e2
+--- /dev/null
++++ b/runtime/mmio.c
+@@ -0,0 +1,198 @@
++/* Read-only WinMM streams backed by a guest MMIOPROC, including files in BSAs. */
++#include "rt.h"
++#include <string.h>
++
++enum {
++    MMIO_FLAGS = 0, MMIO_PROC = 8, MMIO_ERROR = 12,
++    MMIO_CAPACITY = 20, MMIO_BUFFER = 24, MMIO_NEXT = 28,
++    MMIO_END_READ = 32, MMIO_END_WRITE = 36,
++    MMIO_BUFFER_OFFSET = 40, MMIO_DISK_OFFSET = 44, MMIO_HANDLE = 68,
++    MMIO_INFO_SIZE = 72, MMIO_SCRATCH = MMIO_INFO_SIZE, MMIO_OWNS_BUFFER = MMIO_SCRATCH + 8,
++    MMIO_ALLOCATE = 0x10000, MMIO_FIND_CHUNK = 0x10, MMIO_FIND_RIFF = 0x20, MMIO_FIND_LIST = 0x40,
++    MMIOM_READ = 0, MMIOM_SEEK = 2, MMIOM_OPEN = 3, MMIOM_CLOSE = 4,
++    MMIO_CANNOT_OPEN = 259, MMIO_CANNOT_READ = 261, MMIO_CANNOT_SEEK = 263, MMIO_CHUNK_NOT_FOUND = 265,
++    MMIO_INVALID_HANDLE = 5, MMIO_INVALID_PARAMETER = 11,
++    RIFF_ID = 0x46464952, LIST_ID = 0x5453494c
++};
++
++static int32_t mmio_call(CPU *c, uint32_t stream, uint32_t msg, uint32_t first, uint32_t second) {
++    const uint32_t args[] = { stream, msg, first, second };
++    return (int32_t)rt_invoke(c, M32(stream + MMIO_PROC), 4, args);
++}
++
++static uint32_t mmio_position(uint32_t stream) {
++    return M32(stream + MMIO_BUFFER_OFFSET) + M32(stream + MMIO_NEXT) - M32(stream + MMIO_BUFFER);
++}
++
++static void mmio_empty(uint32_t stream, uint32_t offset) {
++    uint32_t buffer = M32(stream + MMIO_BUFFER);
++    M32(stream + MMIO_BUFFER_OFFSET) = offset;
++    M32(stream + MMIO_NEXT) = M32(stream + MMIO_END_READ) = buffer;
++}
++
++static int mmio_seek_to(CPU *c, uint32_t stream, uint32_t offset) {
++    uint32_t base = M32(stream + MMIO_BUFFER_OFFSET), buffer = M32(stream + MMIO_BUFFER);
++    if (offset >= base && offset - base <= M32(stream + MMIO_END_READ) - buffer) {
++        M32(stream + MMIO_NEXT) = buffer + (offset - base);
++        return 1;
++    }
++    if (offset > INT32_MAX || mmio_call(c, stream, MMIOM_SEEK, offset, SEEK_SET) != (int32_t)offset)
++        return 0;
++    mmio_empty(stream, offset);
++    return 1;
++}
++
++static int32_t mmio_fill(CPU *c, uint32_t stream) {
++    uint32_t offset = M32(stream + MMIO_DISK_OFFSET);
++    uint32_t buffer = M32(stream + MMIO_BUFFER), capacity = M32(stream + MMIO_CAPACITY);
++    mmio_empty(stream, offset);
++    int32_t bytes = mmio_call(c, stream, MMIOM_READ, buffer, capacity);
++    if (bytes < 0 || (uint32_t)bytes > capacity) return -1;
++    M32(stream + MMIO_END_READ) = buffer + (uint32_t)bytes;
++    return bytes;
++}
++
++static int32_t mmio_read(CPU *c, uint32_t stream, uint32_t dest, uint32_t count) {
++    uint32_t copied = 0;
++    while (copied < count) {
++        uint32_t next = M32(stream + MMIO_NEXT);
++        uint32_t available = M32(stream + MMIO_END_READ) - next;
++        if (!available) {
++            int32_t filled = mmio_fill(c, stream);
++            if (filled < 0) return copied ? (int32_t)copied : -1;
++            if (!filled) break;
++            continue;
++        }
++        uint32_t bytes = count - copied < available ? count - copied : available;
++        memmove(MEM + dest + copied, MEM + next, bytes);
++        M32(stream + MMIO_NEXT) = next + bytes;
++        copied += bytes;
++    }
++    return (int32_t)copied;
++}
++
++SHIM(mmioOpenA) {
++    uint32_t name = ARG(0), input = ARG(1), flags = ARG(2);
++    if (!input) RET(0, 3);
++    if (!M32(input + MMIO_PROC) || (flags & 0x1003u)) {
++        M32(input + MMIO_ERROR) = MMIO_CANNOT_OPEN;
++        RET(0, 3);
++    }
++    uint32_t stream = gmalloc(MMIO_OWNS_BUFFER + 4);
++    memcpy(MEM + stream, MEM + input, MMIO_INFO_SIZE);
++    uint32_t buffer = M32(input + MMIO_BUFFER), capacity = M32(input + MMIO_CAPACITY);
++    int owns_buffer = !buffer || !capacity;
++    if (owns_buffer) {
++        capacity = flags & MMIO_ALLOCATE && capacity && capacity <= INT32_MAX ? capacity : 8192;
++        buffer = gmalloc(capacity);
++    }
++    M32(stream + MMIO_OWNS_BUFFER) = owns_buffer;
++    M32(stream + MMIO_FLAGS) = flags;
++    M32(stream + MMIO_CAPACITY) = capacity;
++    M32(stream + MMIO_BUFFER) = buffer;
++    M32(stream + MMIO_END_WRITE) = buffer + capacity;
++    M32(stream + MMIO_DISK_OFFSET) = 0;
++    M32(stream + MMIO_HANDLE) = stream;
++    mmio_empty(stream, 0);
++    uint32_t error = (uint32_t)mmio_call(c, stream, MMIOM_OPEN, name, 0);
++    M32(input + MMIO_ERROR) = error;
++    if (error) {
++        if (owns_buffer) gfree(buffer);
++        gfree(stream);
++        RET(0, 3);
++    }
++    M32(stream + MMIO_ERROR) = 0;
++    TRACE("mmio: opened %s", name ? GSTR(name) : "(unnamed)");
++    RET(stream, 3);
++}
++
++SHIM(mmioClose) {
++    uint32_t stream = ARG(0);
++    if (!stream) RET(MMIO_INVALID_HANDLE, 2);
++    uint32_t error = (uint32_t)mmio_call(c, stream, MMIOM_CLOSE, 0, 0);
++    if (M32(stream + MMIO_OWNS_BUFFER)) gfree(M32(stream + MMIO_BUFFER));
++    gfree(stream);
++    RET(error, 2);
++}
++
++SHIM(mmioRead) {
++    if (!ARG(0) || !ARG(1) || ARG(2) > INT32_MAX) RET(-1, 3);
++    int32_t result = mmio_read(c, ARG(0), ARG(1), ARG(2));
++    RET(result, 3);
++}
++
++SHIM(mmioGetInfo) {
++    if (!ARG(0)) RET(MMIO_INVALID_HANDLE, 3);
++    if (!ARG(1)) RET(MMIO_INVALID_PARAMETER, 3);
++    memcpy(MEM + ARG(1), MEM + ARG(0), MMIO_INFO_SIZE);
++    RET(0, 3);
++}
++
++SHIM(mmioAdvance) {
++    uint32_t stream = ARG(0), info = ARG(1);
++    if (!stream) RET(MMIO_INVALID_HANDLE, 3);
++    if (ARG(2)) RET(MMIO_INVALID_PARAMETER, 3); /* MMIO_READ */
++    if (mmio_fill(c, stream) < 0) RET(MMIO_CANNOT_READ, 3);
++    if (info) memcpy(MEM + info, MEM + stream, MMIO_INFO_SIZE);
++    RET(0, 3);
++}
++
++SHIM(mmioDescend) {
++    uint32_t stream = ARG(0), chunk = ARG(1), parent = ARG(2), flags = ARG(3);
++    if (!stream) RET(MMIO_INVALID_HANDLE, 4);
++    if (!chunk) RET(MMIO_INVALID_PARAMETER, 4);
++    uint32_t id = flags & MMIO_FIND_CHUNK ? M32(chunk) : 0;
++    uint32_t type = 0;
++    if (flags & (MMIO_FIND_RIFF | MMIO_FIND_LIST)) {
++        id = flags & MMIO_FIND_RIFF ? RIFF_ID : LIST_ID;
++        type = M32(chunk + 8);
++    }
++    uint64_t limit = parent ? (uint64_t)M32(parent + 12) + M32(parent + 4) : INT32_MAX;
++    uint32_t entry = mmio_position(stream), scratch = stream + MMIO_SCRATCH;
++    while ((uint64_t)mmio_position(stream) + 8 <= limit) {
++        if (mmio_read(c, stream, scratch, 8) != 8) break;
++        uint32_t found_id = M32(scratch), size = M32(scratch + 4), data = mmio_position(stream);
++        uint64_t end = (uint64_t)data + size;
++        if (end > limit || end > INT32_MAX) break;
++        uint32_t found_type = 0;
++        if (found_id == RIFF_ID || found_id == LIST_ID) {
++            if (size < 4 || mmio_read(c, stream, scratch, 4) != 4) break;
++            found_type = M32(scratch);
++        }
++        if ((!id || id == found_id) && (!type || type == found_type)) {
++            M32(chunk) = found_id;
++            M32(chunk + 4) = size;
++            M32(chunk + 8) = found_type;
++            M32(chunk + 12) = data;
++            M32(chunk + 16) = 0;
++            RET(0, 4);
++        }
++        end += size & 1u;
++        if (end > INT32_MAX || !mmio_seek_to(c, stream, (uint32_t)end)) break;
++    }
++    mmio_seek_to(c, stream, entry);
++    RET(MMIO_CHUNK_NOT_FOUND, 4);
++}
++
++SHIM(mmioAscend) {
++    uint32_t stream = ARG(0), chunk = ARG(1);
++    if (!stream) RET(MMIO_INVALID_HANDLE, 3);
++    if (!chunk) RET(MMIO_INVALID_PARAMETER, 3);
++    uint32_t size = M32(chunk + 4);
++    uint64_t end = (uint64_t)M32(chunk + 12) + size + (size & 1u);
++    int ok = end <= INT32_MAX && mmio_seek_to(c, stream, (uint32_t)end);
++    RET(ok ? 0 : MMIO_CANNOT_SEEK, 3);
++}
++
++static const ShimDef defs[] = {
++    { "WINMM.dll", "mmioOpenA", shim_mmioOpenA },
++    { "WINMM.dll", "mmioClose", shim_mmioClose },
++    { "WINMM.dll", "mmioRead", shim_mmioRead },
++    { "WINMM.dll", "mmioGetInfo", shim_mmioGetInfo },
++    { "WINMM.dll", "mmioAdvance", shim_mmioAdvance },
++    { "WINMM.dll", "mmioDescend", shim_mmioDescend },
++    { "WINMM.dll", "mmioAscend", shim_mmioAscend },
++    { NULL, NULL, NULL }
++};
++
++void mmio_init(void) { rt_register_shims(defs); }

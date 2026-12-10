@@ -10,3 +10,7 @@
 *.esp
 *.bik
 *.keystore
+*.fos
+*.log
+*.tar
+__pycache__/

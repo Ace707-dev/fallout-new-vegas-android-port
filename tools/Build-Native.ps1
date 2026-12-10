@@ -53,6 +53,9 @@ foreach ($module in $modules) {
     Set-Content -LiteralPath $stamp -Encoding ascii -Value $hash
 }
 
+Invoke-Checked $python @('-B', (Join-Path $PSScriptRoot 'guard-runtime.py'),
+    $modules[0].Path, $generated)
+
 Invoke-Checked $cmake @(
     '-S', (Join-Path $repo 'android\app\jni'), '-B', $build, '-G', 'Ninja',
     "-DCMAKE_MAKE_PROGRAM=$ninja", "-DCMAKE_TOOLCHAIN_FILE=$ndk\build\cmake\android.toolchain.cmake",
