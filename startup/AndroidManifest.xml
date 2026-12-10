@@ -2,16 +2,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fnv.runtime">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="29" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" />
-    <application android:label="New Vegas Startup Test" android:debuggable="true"
+    <application android:label="Fallout: New Vegas" android:debuggable="true"
         android:extractNativeLibs="true" android:allowBackup="false"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-        <activity android:name=".StartupActivity" android:exported="true"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenLayout|screenSize|keyboard|keyboardHidden|navigation">
+        <activity android:name=".LauncherActivity" android:exported="true"
+            android:process=":launcher" android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <activity android:name=".StartupActivity" android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenLayout|screenSize|keyboard|keyboardHidden|navigation" />
     </application>
 </manifest>

@@ -86,7 +86,7 @@ def main():
         print(f"Verified the sizes of all {len(files)} Data files.")
 
     shell(f"test -s {GAME_ROOT}/Data/FalloutNV.esm")
-    subprocess.run([*adb, "shell", "am", "start", "-W", "-n", PACKAGE + "/.StartupActivity"], check=True)
+    subprocess.run([*adb, "shell", "am", "start", "-W", "-n", PACKAGE + "/.LauncherActivity"], check=True)
 
 
 if __name__ == "__main__":

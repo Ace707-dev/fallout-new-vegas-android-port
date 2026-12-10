@@ -37,9 +37,14 @@ python .\startup\deploy.py --game-dir 'C:\Games\Fallout New Vegas' `
 
 Discovery and compilation take a long time. Generated code, native libraries, and the signed startup test APK go in `.work/`. The debug APK uses package ID `local.fnv.runtime` and reads game inputs from the app's private `files/game/` directory. Deployment copies the executable, DLLs, configuration, and `Data/` from the local installation. Use `--serial` to select a device and `--skip-data` after verifying a previous transfer. The optional Pixel 7 profile uses 1280×720 and names the Mali-G710 Vulkan adapter. For a different GPU, use a profile with its adapter name. The app keeps startup diagnostics in `files/game/port/log.txt` and the previous session in `files/game/port/log.previous.txt`.
 
+## Graphics launcher
+
+Opening the app shows the graphics launcher. It lets you set the resolution, antialiasing, anisotropic filtering, texture quality, shadows, water reflections, and draw distances. Selecting **Jugar** saves the settings to the game's preferences and starts New Vegas.
+
 ## What was verified
 
 - The recompiler processed the Steam executable and its four companion DLLs on Windows. The Android NDK linked the ARM64 test runtime, and the debug APK installed on a Pixel 7.
+- On the Pixel 7, the graphics launcher saved a 960×540 selection, the runtime created its Direct3D device at that resolution, and reopening the launcher recalled the selection.
 - The Pixel 7 reports `shaderClipDistance = 0`. The original DXVK-generated vertex shader declared `ClipDistance` anyway. With the capability check in this patch, the previously failing graphics pipeline compiled on the phone. Vulkan's requirements for this feature are documented in [VkPhysicalDeviceFeatures](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceFeatures.html).
 - DirectSound and WinMM handle the effects used during startup. The DirectShow compatibility layer sends music streams to Android's media player. Spatial DirectSound objects currently use the stereo mixer. Radio and full voice playback have not been independently verified.
 - The Steam-specific transition guards handle invalid pointers and missing cleanup entries encountered on leaving Doc Mitchell's house. The guards are local to those call sites. The origin of the invalid transition entries remains undetermined.

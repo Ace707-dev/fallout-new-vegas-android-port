@@ -23,7 +23,7 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 
 $java = Join-Path $env:JAVA_HOME 'bin'
 $javaSources = @(Get-ChildItem -LiteralPath (Join-Path $repo 'android\app\src\main\java\org\libsdl\app') -Filter '*.java' | ForEach-Object FullName)
-$javaSources += Join-Path $PSScriptRoot 'StartupActivity.java'
+$javaSources += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.java' | ForEach-Object FullName)
 $jar = Join-Path $work 'classes.jar'
 Invoke-Checked (Join-Path $java 'javac.exe') (@('--release', '8', '-classpath', $platform, '-d', $classes) + $javaSources)
 Invoke-Checked (Join-Path $java 'jar.exe') @('--create', '--file', $jar, '-C', $classes, '.')
