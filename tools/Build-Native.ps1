@@ -2,7 +2,11 @@ param(
     [Parameter(Mandatory)][string]$GameDir,
     [Parameter(Mandatory)][string]$UnpackedExe,
     [string]$D3dxDll = "$env:WINDIR\SysWOW64\d3dx9_38.dll",
-    [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk"
+    [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
+    [ValidateSet('O0', 'O1')]
+    [string]$Optimization = 'O1',
+    [ValidateRange(1, 16)]
+    [int]$GeneratedJobs = 2
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +64,6 @@ Invoke-Checked $cmake @(
     '-S', (Join-Path $repo 'android\app\jni'), '-B', $build, '-G', 'Ninja',
     "-DCMAKE_MAKE_PROGRAM=$ninja", "-DCMAKE_TOOLCHAIN_FILE=$ndk\build\cmake\android.toolchain.cmake",
     '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-28', '-DANDROID_STL=c++_shared',
-    '-DCMAKE_BUILD_TYPE=Release', "-DLB_NEW_VEGAS_GEN_DIR=$generated", '-DLB_GEN_OPT=-O0', '-DLB_GEN_JOBS=2'
+    '-DCMAKE_BUILD_TYPE=Release', "-DLB_NEW_VEGAS_GEN_DIR=$generated", "-DLB_GEN_OPT=-$Optimization", "-DLB_GEN_JOBS=$GeneratedJobs"
 )
-Invoke-Checked $cmake @('--build', $build, '--target', 'main', '--parallel', '3')
+Invoke-Checked $cmake @('--build', $build, '--target', 'main', '--parallel', [string]($GeneratedJobs + 1))

@@ -41,6 +41,8 @@ Discovery and compilation take a long time. Generated code, native libraries, an
 
 Opening the app shows the graphics launcher. It lets you set the resolution, antialiasing, anisotropic filtering, texture quality, shadows, water reflections, and draw distances. Selecting **Jugar** saves the settings to the game's preferences and starts New Vegas.
 
+The build script compiles the generated C with `-O1` by default. Pass `-Optimization O0` for a comparison build or `-GeneratedJobs 6` to allow six generated-code compilation jobs on a Windows host with enough memory. The runtime logs the first few invalid frees in each category, followed by cumulative counts at powers of two.
+
 ## What was verified
 
 - The recompiler processed the Steam executable and its four companion DLLs on Windows. The Android NDK linked the ARM64 test runtime, and the debug APK installed on a Pixel 7.

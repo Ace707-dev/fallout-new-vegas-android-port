@@ -626,7 +626,7 @@ index 6d17a96..3282f1e 100644
  #define GAME_EXE       "LEGOMARVEL.exe"
  #define DLL_D3DX9      "d3dx9_43.dll"
 diff --git a/runtime/heap.c b/runtime/heap.c
-index 34944fb..f8fb5a9 100644
+index 34944fb..372190b 100644
 --- a/runtime/heap.c
 +++ b/runtime/heap.c
 @@ -4,7 +4,9 @@
@@ -690,7 +690,7 @@ index 34944fb..f8fb5a9 100644
              pthread_mutex_unlock(&g_heap_lock);
              return b + HDR;
          }
-@@ -89,20 +107,38 @@ uint32_t gmalloc(uint32_t n) {
+@@ -89,20 +107,50 @@ uint32_t gmalloc(uint32_t n) {
      g_top += need;
      set_block(b, need, 1);
      g_last_block = b;
@@ -699,10 +699,19 @@ index 34944fb..f8fb5a9 100644
      return b + HDR;
  }
  
++static void log_invalid_free(const char *reason, uint32_t addr, uint64_t *count) {
++    if (g_log_level <= 0) return;
++    uint64_t total = __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
++    /* Keep the first few addresses, then report cumulative counts at powers of two. */
++    if (total <= 4 || (total & (total - 1)) == 0)
++        LOG("free of %s: %08x (total %llu)", reason, addr, (unsigned long long)total);
++}
++
  void gfree(uint32_t p) {
      if (!p) return;
 +    if (p < GUEST_HEAP_BASE + 16 || p >= GUEST_HEAP_END || (p & 15)) {
-+        LOG("free of address outside the guest allocator: %08x", p);
++        static uint64_t count;
++        log_invalid_free("address outside the guest allocator", p, &count);
 +        return;
 +    }
      pthread_mutex_lock(&g_heap_lock);
@@ -711,20 +720,23 @@ index 34944fb..f8fb5a9 100644
 +    if (b >= g_top) {
          pthread_mutex_unlock(&g_heap_lock);
 -        LOG("double free of %08x", p);
-+        LOG("free of address above the guest heap: %08x", p);
++        static uint64_t count;
++        log_invalid_free("address above the guest heap", p, &count);
 +        return;
 +    }
 +    uint32_t index = BLOCK_INDEX(b);
 +    uint8_t mask = 1u << (index % 8);
 +    if (!(g_live_blocks[index / 8] & mask) || !BUSED(b)) {
 +        pthread_mutex_unlock(&g_heap_lock);
-+        LOG("free of inactive guest heap block: %08x", p);
++        static uint64_t count;
++        log_invalid_free("inactive guest heap block", p, &count);
          return;
      }
      uint32_t sz = BSIZE(b);
 +    if (sz < MINBLK || sz > g_top - b) {
 +        pthread_mutex_unlock(&g_heap_lock);
-+        LOG("free of invalid guest heap block: %08x", p);
++        static uint64_t count;
++        log_invalid_free("invalid guest heap block", p, &count);
 +        return;
 +    }
 +    g_live_blocks[index / 8] &= (uint8_t)~mask;
