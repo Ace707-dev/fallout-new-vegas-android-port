@@ -1,6 +1,8 @@
 package local.fnv.runtime;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
@@ -8,9 +10,11 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -27,6 +31,10 @@ public final class LauncherActivity extends Activity {
     private static final int MUTED = 0xffc7b89f;
     private static final int AMBER = 0xffffc469;
     private static final int GAME_REQUEST = 1;
+    private static final int FOLDER_REQUEST = 2;
+    private static final int FILES_REQUEST = 3;
+    // The launcher has its own process. Keep one writer across activity recreation.
+    private static GameImport transfer;
 
     private final List<Setting> settings = new ArrayList<>();
     private File game;
@@ -34,6 +42,10 @@ public final class LauncherActivity extends Activity {
     private Setting resolution;
     private TextView status;
     private Button play;
+    private Button folder, files, cancel, details;
+    private TextView fileState;
+    private ProgressBar progress;
+    private final Runnable poll = this::updateImport;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -59,7 +71,38 @@ public final class LauncherActivity extends Activity {
         TextView title = text("Fallout: New Vegas", 30, AMBER);
         title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         content.addView(title);
-        content.addView(text("Configuración gráfica", 17, MUTED));
+        content.addView(text("Archivos y configuración gráfica", 17, MUTED));
+
+        LinearLayout storage = panel(content, "Archivos del juego");
+        fileState = text("", 15, TEXT);
+        fileState.setPadding(0, dp(6), 0, dp(6));
+        storage.addView(fileState);
+        details = action("Ver archivos pendientes");
+        details.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Archivos pendientes")
+                .setMessage(String.join("\n", GameFiles.missing(game))
+                        + "\n\nUsa el ejecutable desempaquetado de Steam 1.4.0.525 compatible con este port.")
+                .setPositiveButton("Cerrar", null).show());
+        storage.addView(details);
+        LinearLayout actions = new LinearLayout(this);
+        folder = action("Elegir carpeta");
+        files = action("Elegir archivos");
+        folder.setOnClickListener(v -> pick(true));
+        files.setOnClickListener(v -> pick(false));
+        actions.addView(folder, new LinearLayout.LayoutParams(0, -2, 1));
+        actions.addView(files, new LinearLayout.LayoutParams(0, -2, 1));
+        storage.addView(actions);
+        storage.addView(text("Elige la carpeta que contiene Data o añade archivos por separado. "
+                + "Se copian al teléfono sin tocar tus partidas.", 13, MUTED));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setProgressTintList(ColorStateList.valueOf(AMBER));
+        storage.addView(progress, new LinearLayout.LayoutParams(-1, dp(14)));
+        cancel = action("Cancelar importación");
+        cancel.setOnClickListener(v -> {
+            if (transfer != null) transfer.cancelled = true;
+            cancel.setEnabled(false);
+        });
+        storage.addView(cancel);
 
         try {
             prefs = new GraphicsPrefs(game);
@@ -98,15 +141,83 @@ public final class LauncherActivity extends Activity {
         play.setTextColor(BACKGROUND);
         play.setTextSize(17);
         play.setBackgroundTintList(ColorStateList.valueOf(AMBER));
-        play.setEnabled(prefs != null);
         play.setOnClickListener(view -> launch());
         footer.addView(play, new LinearLayout.LayoutParams(-1, dp(56)));
+        updateImport();
+    }
+
+    private Button action(String label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTextColor(AMBER);
+        button.setBackgroundTintList(ColorStateList.valueOf(0xff3a3022));
+        return button;
+    }
+
+    private void pick(boolean tree) {
+        if (transfer != null) return;
+        Intent intent = new Intent(tree ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (!tree) {
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        try {
+            startActivityForResult(intent, tree ? FOLDER_REQUEST : FILES_REQUEST);
+        } catch (ActivityNotFoundException failure) {
+            showError("No se encontró el selector de archivos de Android.");
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        updateImport();
+    }
+
+    @Override protected void onStop() {
+        fileState.removeCallbacks(poll);
+        super.onStop();
+    }
+
+    private void updateImport() {
+        fileState.removeCallbacks(poll);
+        if (transfer != null && transfer.done) {
+            showError(transfer.message);
+            transfer = null;
+        }
+        boolean busy = transfer != null;
+        folder.setEnabled(!busy);
+        files.setEnabled(!busy);
+        progress.setVisibility(busy ? TextView.VISIBLE : TextView.GONE);
+        cancel.setVisibility(busy ? TextView.VISIBLE : TextView.GONE);
+        if (busy) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            play.setEnabled(false);
+            details.setVisibility(TextView.GONE);
+            cancel.setEnabled(!transfer.cancelled);
+            fileState.setText(transfer.cancelled ? "Cancelando…" : transfer.message);
+            progress.setIndeterminate(transfer.percent < 0);
+            progress.setProgress(transfer.percent);
+            fileState.postDelayed(poll, 250);
+            return;
+        }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        List<String> missing = GameFiles.missing(game);
+        boolean ready = missing.isEmpty();
+        details.setVisibility(ready ? TextView.GONE : TextView.VISIBLE);
+        fileState.setText(ready ? "Archivos base listos para jugar" : missing.size() == 1
+                ? "Falta " + missing.get(0) : "Faltan " + missing.size() + " archivos base");
+        play.setEnabled(ready && prefs != null);
+        play.setText(ready ? "Jugar" : "Jugar · Faltan archivos");
+        play.setAlpha(ready && prefs != null ? 1f : 0.55f);
     }
 
     private void launch() {
-        if (!new File(game, "FalloutNV.exe.unpacked.exe").isFile() ||
-                !new File(game, "Data/FalloutNV.esm").isFile()) {
-            showError("Faltan los archivos de New Vegas. Carga los datos de tu copia de Steam antes de jugar.");
+        if (transfer != null || !GameFiles.missing(game).isEmpty()) {
+            updateImport();
             return;
         }
         try {
@@ -130,7 +241,16 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == GAME_REQUEST) render();
+        if (requestCode == GAME_REQUEST) {
+            render();
+        } else if ((requestCode == FOLDER_REQUEST || requestCode == FILES_REQUEST)
+                && resultCode == RESULT_OK && data != null && transfer == null) {
+            status.setVisibility(TextView.GONE);
+            transfer = new GameImport(getApplicationContext().getContentResolver(), game, data,
+                    requestCode == FOLDER_REQUEST);
+            new Thread(transfer, "NewVegasImport").start();
+            updateImport();
+        }
     }
 
     private void showError(String message) {
