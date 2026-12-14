@@ -1,6 +1,6 @@
 # Fallout: New Vegas Android port experiment
 
-This is an unofficial ARM64 Android port experiment for the Steam PC build of Fallout: New Vegas (1.4.0.525). On a Pixel 7, the test build reached the main menu, played the menu music and effects, reached character creation, loaded a manual save in Doc Mitchell's house, and reached the exterior of Goodsprings through the door. The game wrote an autosave during that transition. In the same session, the game later crashed in `f_68F320` while outside. Outdoor stability and other devices remain unverified.
+This is an unofficial ARM64 Android port experiment for the Steam PC build of Fallout: New Vegas (1.4.0.525). On a Pixel 7, the test build reached character creation, loaded a manual save in Doc Mitchell's house, and wrote an autosave on the way outside to Goodsprings. Later builds reached outdoor gameplay. A crash entering a building led to the DirectSound fix below. Repeating that transition in the game and testing other devices are still pending.
 
 ## Recompiler and data provenance
 
@@ -41,10 +41,28 @@ Discovery and compilation take a long time. Generated code, native libraries, an
 
 Opening the app shows the graphics launcher. It lets you set the resolution, antialiasing, anisotropic filtering, texture quality, shadows, water reflections, and draw distances. Selecting **Jugar** saves the settings to the game's preferences and starts New Vegas.
 
-The build script compiles the generated C with `-O1` by default. Pass `-Optimization O0` for a comparison build or `-GeneratedJobs 6` to allow six generated-code compilation jobs on a Windows host with enough memory. The runtime logs the first few invalid frees in each category, followed by cumulative counts at powers of two.
+The build script compiles the generated C with `-O1` by default. Pass `-Optimization O2` for the latest Pixel 7 test configuration, or `-Optimization O0` for a comparison build. ThinLTO is experimental and disabled by default. Use `-GeneratedJobs 6` to allow six generated-code compilation jobs on a Windows host with enough memory. The runtime logs the first few invalid frees in each category, followed by cumulative counts at powers of two.
+
+The Pixel 7 test used 1280×720 with `d3d9.maxFrameRate = 30` in the app's `files/game/dxvk.conf`. The patch updates Android frame pacing, adds a second touch stick and displays a performance counter. The counter tracks successful presentation calls. Use display timestamps to measure frame delivery.
+
+## ARM64 regression checks
+
+After applying the runtime patch, run `./tests/Build-Checks.ps1` on Windows with the NDK listed above. The tests use the runtime's guest heap and simulated callers. They run independently of the game and need no game data. With one authorized ARM64 Android device connected, run these commands from the repository root.
+
+```powershell
+adb push .work/tests/dsound-check .work/tests/com-check /data/local/tmp/
+adb shell chmod 700 /data/local/tmp/dsound-check /data/local/tmp/com-check
+adb shell /data/local/tmp/dsound-check
+adb shell /data/local/tmp/com-check
+```
+
+Both programs should exit successfully and print `PASS` lines. Rejection messages are expected when the tests deliberately pass stale or mismatched handles.
 
 ## What was verified
 
+- In a Pixel 7 session, the D3D9 bridge rejected two releases from stale vertex-buffer wrappers and rendering continued. The bridge now checks the owner and generation before releasing a resource. Retired buffer wrappers are held in a bounded queue to delay address reuse.
+- The same session ended in DirectSound cleanup while entering a building. An isolated test reproduced a dangling 3D interface when the caller repeatedly released the base buffer until the count reached zero. The fix counts the two interfaces separately and synchronizes destruction and shared sample ownership with the mixer. The isolated ARM64 test passed both release orders, 800 two-thread races and 8192 further interface retirements.
+- The generated-code checks now cover specific navmesh, scene update and object lookup paths in the verified Steam build. The cause of the invalid references remains under investigation.
 - The recompiler processed the Steam executable and its four companion DLLs on Windows. The Android NDK linked the ARM64 test runtime, and the debug APK installed on a Pixel 7.
 - On the Pixel 7, the graphics launcher saved a 960×540 selection, the runtime created its Direct3D device at that resolution, and reopening the launcher recalled the selection.
 - The Pixel 7 reports `shaderClipDistance = 0`. The original DXVK-generated vertex shader declared `ClipDistance` anyway. With the capability check in this patch, the previously failing graphics pipeline compiled on the phone. Vulkan's requirements for this feature are documented in [VkPhysicalDeviceFeatures](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceFeatures.html).

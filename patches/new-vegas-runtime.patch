@@ -259,16 +259,41 @@ index 17967cf..7a30a2d 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/android/app/jni/dxvk/src/util/util_fps_limiter.cpp b/android/app/jni/dxvk/src/util/util_fps_limiter.cpp
+index 5256c8d..4e94c15 100644
+--- a/android/app/jni/dxvk/src/util/util_fps_limiter.cpp
++++ b/android/app/jni/dxvk/src/util/util_fps_limiter.cpp
+@@ -95,6 +95,11 @@ namespace dxvk {
+     if (duration <= NtTimerDuration::zero())
+       return t0;
+ 
++#ifdef __ANDROID__
++    // Wait for the deadline without spinning on clock reads rounded to 100 ns.
++    std::this_thread::sleep_until(t0 + duration);
++    return dxvk::high_resolution_clock::now();
++#else
+     // On wine, we can rely on NtDelayExecution waiting for more or
+     // less exactly the desired amount of time, and we want to avoid
+     // spamming QueryPerformanceCounter for performance reasons.
+@@ -133,6 +138,7 @@ namespace dxvk {
+     }
+ 
+     return t1;
++#endif
+   }
+ 
+ 
 diff --git a/android/app/jni/game/CMakeLists.txt b/android/app/jni/game/CMakeLists.txt
-index b31a15e..3c93b58 100644
+index b31a15e..dd8a835 100644
 --- a/android/app/jni/game/CMakeLists.txt
 +++ b/android/app/jni/game/CMakeLists.txt
-@@ -1,28 +1,43 @@
+@@ -1,28 +1,50 @@
  # The game: host runtime + recompiled code from port/runtime and port/gen.
  get_filename_component(PORT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSOLUTE)
 -file(GLOB GEN_SRC ${PORT}/gen/*.c)
 +set(LB_NEW_VEGAS_GEN_DIR "" CACHE PATH "Generated C directory for the New Vegas runtime")
 +set(LB_GEN_OPT -O2 CACHE STRING "Optimization level of generated C")
++option(LB_THINLTO "Enable ThinLTO for the recompiled game and its runtime" OFF)
 +set(GEN_DIR "${PORT}/gen")
 +set(GAME_DEFINE GAME_SKYRIM)
 +if(LB_NEW_VEGAS_GEN_DIR)
@@ -315,11 +340,319 @@ index b31a15e..3c93b58 100644
  target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -fwrapv -fsigned-char -Wno-everything
      $<$<COMPILE_LANGUAGE:C>:-std=gnu11>)
  target_link_libraries(main PRIVATE SDL2 dxvk_d3d9 m $<$<BOOL:${ANDROID}>:log> $<$<BOOL:${ANDROID}>:android>)
++
++if(LB_THINLTO)
++  target_compile_options(lbgen PRIVATE -flto=thin)
++  target_compile_options(main PRIVATE -flto=thin)
++  target_link_options(main PRIVATE -O2 -flto=thin "LINKER:--thinlto-jobs=2")
++endif()
+diff --git a/runtime/d3d9_bcemu.cpp b/runtime/d3d9_bcemu.cpp
+index 08aad37..d5e5020 100644
+--- a/runtime/d3d9_bcemu.cpp
++++ b/runtime/d3d9_bcemu.cpp
+@@ -134,6 +134,7 @@ void bc_forget(void *obj) {
+ 
+ void B_IDirect3D9_CheckDeviceFormat(CPU *c) {
+     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
++    if (!d3d) RET(D3DERR_INVALIDCALL, 7);
+     uint32_t check = ARG(6);
+     if (is_dxt(check) && ARG(4) == 0 && bc_emulating(d3d)) RET(D3D_OK, 7);
+     RET(d3d->CheckDeviceFormat(ARG(1), (D3DDEVTYPE)ARG(2), (D3DFORMAT)ARG(3), ARG(4),
+@@ -155,6 +156,7 @@ static void tex_census(const char *kind, uint32_t w, uint32_t h, uint32_t levels
+ 
+ void B_IDirect3DDevice9_CreateTexture(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 9);
+     D3DFORMAT fmt = (D3DFORMAT)ARG(5);
+     bool emu = is_dxt(fmt) && bc_emulating_dev(d);
+     IDirect3DTexture9 *t = nullptr;
+@@ -171,6 +173,7 @@ void B_IDirect3DDevice9_CreateTexture(CPU *c) {
+ 
+ void B_IDirect3DDevice9_CreateCubeTexture(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 8);
+     D3DFORMAT fmt = (D3DFORMAT)ARG(4);
+     bool emu = is_dxt(fmt) && bc_emulating_dev(d);
+     IDirect3DCubeTexture9 *t = nullptr;
+@@ -204,6 +207,7 @@ static void put_desc(uint32_t g, const D3DSURFACE_DESC &d, D3DFORMAT fmt) {
+ 
+ void B_IDirect3DTexture9_GetLevelDesc(CPU *c) {
+     auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 3);
+     D3DSURFACE_DESC d;
+     HRESULT hr = t->GetLevelDesc(ARG(1), &d);
+     if (SUCCEEDED(hr)) put_desc(ARG(2), d, bc_format(t));
+@@ -212,6 +216,7 @@ void B_IDirect3DTexture9_GetLevelDesc(CPU *c) {
+ 
+ void B_IDirect3DCubeTexture9_GetLevelDesc(CPU *c) {
+     auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 3);
+     D3DSURFACE_DESC d;
+     HRESULT hr = t->GetLevelDesc(ARG(1), &d);
+     if (SUCCEEDED(hr)) put_desc(ARG(2), d, bc_format(t));
+@@ -220,6 +225,7 @@ void B_IDirect3DCubeTexture9_GetLevelDesc(CPU *c) {
+ 
+ void B_IDirect3DSurface9_GetDesc(CPU *c) {
+     auto *s = (IDirect3DSurface9 *)com_host(ARG(0));
++    if (!s) RET(D3DERR_INVALIDCALL, 2);
+     D3DSURFACE_DESC d;
+     HRESULT hr = s->GetDesc(&d);
+     D3DFORMAT f = D3DFMT_UNKNOWN;
+@@ -234,25 +240,41 @@ void B_IDirect3DSurface9_GetDesc(CPU *c) {
+ 
+ void B_IDirect3DTexture9_GetSurfaceLevel(CPU *c) {
+     auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 3);
+     IDirect3DSurface9 *s = nullptr;
+     HRESULT hr = t->GetSurfaceLevel(ARG(1), &s);
+     if (SUCCEEDED(hr) && bc_format(t)) {
+         std::lock_guard<std::mutex> l(g_bc_lock);
+         g_surf[s] = BcSurf{t, ARG(1)};
+     }
+-    if (ARG(2)) M32(ARG(2)) = SUCCEEDED(hr) ? d3d9_wrap(s, IFACE_IDirect3DSurface9) : 0;
++    if (ARG(2)) {
++        uint32_t guest_surface = SUCCEEDED(hr) ? d3d9_wrap(s, IFACE_IDirect3DSurface9) : 0;
++        M32(ARG(2)) = guest_surface;
++        if (guest_surface && g_log_level > 0)
++            fprintf(stderr, "d3d com: level-owner guest_tid=%u ret=%08x guest=%08x host=%p parent=%08x parent_host=%p level=%u\n",
++                    M32(c->fs_base + 0x24u), M32(c->r[4]), guest_surface,
++                    static_cast<void *>(s), ARG(0), static_cast<void *>(t), ARG(1));
++    }
+     RET(hr, 3);
+ }
+ 
+ void B_IDirect3DCubeTexture9_GetCubeMapSurface(CPU *c) {
+     auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 4);
+     IDirect3DSurface9 *s = nullptr;
+     HRESULT hr = t->GetCubeMapSurface((D3DCUBEMAP_FACES)ARG(1), ARG(2), &s);
+     if (SUCCEEDED(hr) && bc_format(t)) {
+         std::lock_guard<std::mutex> l(g_bc_lock);
+         g_surf[s] = BcSurf{t, ARG(1) << 16 | ARG(2)};
+     }
+-    if (ARG(3)) M32(ARG(3)) = SUCCEEDED(hr) ? d3d9_wrap(s, IFACE_IDirect3DSurface9) : 0;
++    if (ARG(3)) {
++        uint32_t guest_surface = SUCCEEDED(hr) ? d3d9_wrap(s, IFACE_IDirect3DSurface9) : 0;
++        M32(ARG(3)) = guest_surface;
++        if (guest_surface && g_log_level > 0)
++            fprintf(stderr, "d3d com: level-owner guest_tid=%u ret=%08x guest=%08x host=%p parent=%08x parent_host=%p face=%u level=%u\n",
++                    M32(c->fs_base + 0x24u), M32(c->r[4]), guest_surface,
++                    static_cast<void *>(s), ARG(0), static_cast<void *>(t), ARG(1), ARG(2));
++    }
+     RET(hr, 4);
+ }
+ 
 diff --git a/runtime/d3d9_bridge.cpp b/runtime/d3d9_bridge.cpp
-index d94f3a7..aa10745 100644
+index d94f3a7..204c483 100644
 --- a/runtime/d3d9_bridge.cpp
 +++ b/runtime/d3d9_bridge.cpp
-@@ -207,6 +207,11 @@ void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
+@@ -21,11 +21,75 @@ bool bc_surface_target(void *surf, void **tex, uint32_t *sub);
+ // ---------------------------------------------------------------- registry
+ namespace {
+ struct IfaceInfo { const char *name = nullptr; uint32_t vtbl = 0; };
++struct ComSlot {
++    void *host = nullptr;
++    uint32_t guest = 0;
++    uint32_t generation = 0;
++    int iface = -1;
++};
++struct ComLookup {
++    uint32_t id = 0;
++    uint32_t guest = 0;
++    uint32_t vtable = 0;
++    ComSlot slot;
++};
+ IfaceInfo g_ifaces[64];
+ std::recursive_mutex g_lock;
+-std::unordered_map<void *, uint32_t> g_host_to_guest;
+-std::vector<void *> g_objs{nullptr};
++// Host-owned index. Never select a slot for retirement from guest bytes.
++std::unordered_map<void *, uint32_t> g_host_to_id;
++std::vector<ComSlot> g_objs(1);
+ std::vector<uint32_t> g_free_ids;
++
++// A late Release still dispatches through the guest vtable. Keep recent buffer
++// wrappers readable and distinct even when their numeric ID is recycled.
++constexpr size_t kRetiredBuffers = 4096;
++uint32_t g_retired_buffers[kRetiredBuffers] = {};
++size_t g_retired_cursor = 0;
++
++bool trace_surface_iface(int iface) {
++    return iface == IFACE_IDirect3DSurface9 || iface == IFACE_IDirect3DTexture9 ||
++           iface == IFACE_IDirect3DCubeTexture9;
++}
++
++void trace_com(const char *event, const ComLookup &lookup, const CPU *c = nullptr, uint32_t value = 0) {
++    if (g_log_level <= 0) return;
++    const auto &slot = lookup.slot;
++    const char *iface = slot.iface < 0 ? "-" : g_ifaces[slot.iface].name;
++    fprintf(stderr, "d3d com: %s native_tid=%lu guest_tid=%u ret=%08x guest=%08x vt=%08x "
++                    "id=%u gen=%u current=%08x iface=%s host=%p value=%08x\n",
++            event, SDL_ThreadID(), c ? M32(c->fs_base + 0x24u) : 0u, c ? M32(c->r[4]) : 0u,
++            lookup.guest, lookup.vtable, lookup.id, slot.generation, slot.guest, iface, slot.host, value);
++}
++
++bool matches_wrapper(uint32_t id, uint32_t guest, const ComSlot &slot) {
++    return slot.host && slot.guest == guest && M32(guest + 4) == id &&
++           M32(guest + 12) == slot.generation && M32(guest + 8) == (uint32_t)slot.iface &&
++           M32(guest) == g_ifaces[slot.iface].vtbl;
++}
++
++// Caller holds g_lock, including across native reference transitions.
++void *lookup_locked(uint32_t guest, ComLookup *lookup, const char *reject, const CPU *c = nullptr) {
++    const bool readable = guest >= GUEST_HEAP_BASE + 16 && guest <= GUEST_HEAP_END - 16 && !(guest & 15);
++    const uint32_t id = readable ? M32(guest + 4) : 0;
++    const auto &slot = g_objs[id < g_objs.size() ? id : 0];
++    if (!matches_wrapper(id, guest, slot)) {
++        trace_com(reject, {id, guest, readable ? M32(guest) : 0u, slot}, c,
++                  readable ? M32(guest + 12) : 0u);
++        return nullptr;
++    }
++    if (lookup) *lookup = {id, guest, M32(guest), slot};
++    return slot.host;
++}
++
++void retire_wrapper(uint32_t g, int iface) {
++    if (iface == IFACE_IDirect3DVertexBuffer9 || iface == IFACE_IDirect3DIndexBuffer9) {
++        std::swap(g, g_retired_buffers[g_retired_cursor]);
++        g_retired_cursor = (g_retired_cursor + 1) % kRetiredBuffers;
++        if (!g) return;
++    }
++    M32(g) = 0xDEAD0000u;
++    gfree(g);
++}
+ }
+ 
+ void com_register_iface(int iface, const char *name, const ShimFn *fns, int n) {
+@@ -40,67 +104,94 @@ void com_register_iface(int iface, const char *name, const ShimFn *fns, int n) {
+ }
+ 
+ void *com_host(uint32_t g) {
+-    if (!g) return nullptr;
+-    uint32_t id = M32(g + 4);
++    if (!g) return nullptr; // optional COM parameters
+     std::lock_guard<std::recursive_mutex> l(g_lock);
+-    if (id >= g_objs.size()) rt_fatal("bad guest COM object %08x", g);
+-    return g_objs[id];
++    return lookup_locked(g, nullptr, "lookup-rejected");
+ }
+ 
+ uint32_t com_wrap(void *host, int iface) {
+     if (!host) return 0;
+     std::lock_guard<std::recursive_mutex> l(g_lock);
+-    auto it = g_host_to_guest.find(host);
++    auto it = g_host_to_id.find(host);
+     // A texture level's surface shares its container's refcount, so its
+     // wrapper is never forgotten; when the host address is reused by an
+     // object of another type, the stale mapping must not be returned.
+-    if (it != g_host_to_guest.end()) {
+-        if ((int)M32(it->second + 8) == iface) return it->second;
+-        g_objs[M32(it->second + 4)] = nullptr;
+-        g_free_ids.push_back(M32(it->second + 4));
+-        M32(it->second) = 0xDEAD0000u;
+-        g_host_to_guest.erase(it);
++    if (it != g_host_to_id.end()) {
++        uint32_t old_id = it->second;
++        auto &old_slot = g_objs[old_id];
++        uint32_t old_guest = old_slot.guest;
++        bool intact = matches_wrapper(old_id, old_guest, old_slot);
++        if (intact && old_slot.iface == iface) return old_guest;
++        trace_com(intact ? "replace-type" : "damaged-wrapper",
++                  {old_id, old_guest, M32(old_guest), old_slot}, nullptr, iface);
++        old_slot.host = nullptr;
++        g_free_ids.push_back(old_id);
++        g_host_to_id.erase(it);
++        // A damaged guest allocation may now belong to someone else.
++        if (intact) retire_wrapper(old_guest, old_slot.iface);
+     }
+     uint32_t id;
+-    if (!g_free_ids.empty()) { id = g_free_ids.back(); g_free_ids.pop_back(); g_objs[id] = host; }
+-    else { id = (uint32_t)g_objs.size(); g_objs.push_back(host); }
++    if (!g_free_ids.empty()) { id = g_free_ids.back(); g_free_ids.pop_back(); }
++    else { id = (uint32_t)g_objs.size(); g_objs.emplace_back(); }
++    auto &slot = g_objs[id];
++    const ComSlot previous = slot;
+     uint32_t g = gmalloc(16);
++    if (!g) rt_fatal("out of guest memory for a COM wrapper");
++    slot = {host, g, previous.generation + 1u, iface};
+     M32(g) = g_ifaces[iface].vtbl;
+     M32(g + 4) = id;
+     M32(g + 8) = (uint32_t)iface;
+-    M32(g + 12) = 0;
+-    g_host_to_guest[host] = g;
++    M32(g + 12) = slot.generation;
++    g_host_to_id[host] = id;
++    if (trace_surface_iface(iface) || trace_surface_iface(previous.iface))
++        trace_com(previous.generation ? "reuse" : "wrap", {id, g, M32(g), slot}, nullptr, previous.guest);
+     return g;
+ }
+ 
+-static void com_forget(uint32_t g) {
+-    std::lock_guard<std::recursive_mutex> l(g_lock);
+-    uint32_t id = M32(g + 4);
+-    void *h = g_objs[id];
++static void forget_locked(const ComLookup &owner) {
++    // Native callbacks may re-enter and even resize g_objs during Release.
++    auto &slot = g_objs[owner.id];
++    void *h = slot.host;
++    if (!h || h != owner.slot.host || slot.guest != owner.guest ||
++        slot.generation != owner.slot.generation) return;
++    bool intact = matches_wrapper(owner.id, owner.guest, slot);
++    if (!intact || trace_surface_iface(slot.iface))
++        trace_com(intact ? "forget" : "damaged-on-release", owner);
++    g_host_to_id.erase(h);
++    slot.host = nullptr;
++    g_free_ids.push_back(owner.id);
+     shadow_forget(h);
+     bc_forget(h);
+-    g_host_to_guest.erase(h);
+-    g_objs[id] = nullptr;
+-    g_free_ids.push_back(id);
+-    M32(g) = 0xDEAD0000u;
+-    gfree(g);
++    if (intact) retire_wrapper(owner.guest, owner.slot.iface);
+ }
+ 
+ void com_AddRef(CPU *c) {
+-    auto *u = (IUnknown *)com_host(ARG(0));
++    std::lock_guard<std::recursive_mutex> l(g_lock);
++    auto *u = (IUnknown *)lookup_locked(ARG(0), nullptr, "addref-rejected", c);
++    if (!u) RET(0, 1);
+     RET(u->AddRef(), 1);
+ }
+ 
+ void com_Release(CPU *c) {
+-    uint32_t g = ARG(0);
+-    auto *u = (IUnknown *)com_host(g);
++    std::lock_guard<std::recursive_mutex> l(g_lock);
++    ComLookup lookup;
++    auto *u = (IUnknown *)lookup_locked(ARG(0), &lookup, "release-rejected", c);
++    if (!u) RET(0, 1);
++    bool trace = trace_surface_iface(lookup.slot.iface);
++    if (trace) trace_com("release-begin", lookup, c);
+     ULONG r = u->Release();
+-    if (r == 0) com_forget(g);
++    if (trace) trace_com("release-end", lookup, c, r);
++    if (r == 0) forget_locked(lookup);
+     RET(r, 1);
+ }
+ 
+ void com_QueryInterface(CPU *c) {
+-    auto *u = (IUnknown *)com_host(ARG(0));
++    std::lock_guard<std::recursive_mutex> l(g_lock);
++    auto *u = (IUnknown *)lookup_locked(ARG(0), nullptr, "query-rejected", c);
++    if (!u || !ARG(2)) {
++        if (ARG(2)) M32(ARG(2)) = 0;
++        RET(E_POINTER, 3);
++    }
+     GUID iid;
+     memcpy(&iid, GPTR(ARG(1)), sizeof iid);
+     void *out = nullptr;
+@@ -204,9 +295,15 @@ static const char *gpu_vendor_choice() {
+ 
+ void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
+     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
++    if (!d3d) RET(D3DERR_INVALIDCALL, 4);
      if (g_d3d_trace) d3d_trace(c, "IDirect3D9::GetAdapterIdentifier", 3);
      auto *id = (D3DADAPTER_IDENTIFIER9 *)GPTR(ARG(3));
      HRESULT hr = d3d->GetAdapterIdentifier(ARG(1), ARG(2), id);
@@ -331,6 +664,271 @@ index d94f3a7..aa10745 100644
      const char *v = gpu_vendor_choice();
      if (SUCCEEDED(hr) && id && strcmp(v, "keep")) {
          uint32_t ven = 0x8086, dev = 0x5912;                     // Intel HD 630
+@@ -313,6 +410,7 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
+ // never let this fail: fall back to the platform window's size.
+ void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
+     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
++    if (!d3d) RET(D3DERR_INVALIDCALL, 3);
+     D3DDISPLAYMODE m = {};
+     HRESULT hr = d3d->GetAdapterDisplayMode(ARG(1), &m);
+     if (FAILED(hr) || !m.Width || !m.Height) {
+@@ -335,6 +433,7 @@ void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
+ 
+ void B_IDirect3D9_CreateDevice(CPU *c) {
+     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
++    if (!d3d) RET(D3DERR_INVALIDCALL, 7);
+     D3DPRESENT_PARAMETERS pp;
+     pp_from_guest(ARG(5), &pp);
+     LOG("CreateDevice %ux%u fmt=%d ds=%d/%d windowed(guest)=%u flags=%x interval=%x",
+@@ -356,6 +455,7 @@ void B_IDirect3D9_CreateDevice(CPU *c) {
+ // ---------------------------------------------------------------- device
+ void B_IDirect3DDevice9_GetCreationParameters(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 2);
+     D3DDEVICE_CREATION_PARAMETERS p;
+     HRESULT hr = d->GetCreationParameters(&p);
+     uint32_t g = ARG(1);
+@@ -368,6 +468,7 @@ void B_IDirect3DDevice9_GetCreationParameters(CPU *c) {
+ 
+ void B_IDirect3DDevice9_CreateAdditionalSwapChain(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 3);
+     D3DPRESENT_PARAMETERS pp;
+     pp_from_guest(ARG(1), &pp);
+     IDirect3DSwapChain9 *sc = nullptr;
+@@ -379,6 +480,7 @@ void B_IDirect3DDevice9_CreateAdditionalSwapChain(CPU *c) {
+ 
+ void B_IDirect3DDevice9_Reset(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 2);
+     D3DPRESENT_PARAMETERS pp;
+     pp_from_guest(ARG(1), &pp);
+     { extern void hud_screen_reset(void); hud_screen_reset(); }
+@@ -436,6 +538,7 @@ static void bisect_present(void) {
+ 
+ void B_IDirect3DDevice9_Present(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 5);
+     if (g_trace_from < 0) {
+         const char *e = getenv("LB_D3DTRACE");
+         g_trace_from = 1 << 30;
+@@ -450,6 +553,10 @@ void B_IDirect3DDevice9_Present(CPU *c) {
+     RECT vr = view_rect();
+     const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
+     HRESULT hr = d->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)));
++#ifdef GAME_NEW_VEGAS
++    extern void touch_record_present();
++    if (SUCCEEDED(hr)) touch_record_present();
++#endif
+     platform_present_hook();
+     bisect_present();
+     RET(hr, 5);
+@@ -457,12 +564,14 @@ void B_IDirect3DDevice9_Present(CPU *c) {
+ 
+ void B_IDirect3DDevice9_GetNPatchMode(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) { fpush(c, 0.0); RET(0, 1); }
+     fpush(c, d->GetNPatchMode());
+     RET(0, 1);
+ }
+ 
+ void B_IDirect3DSwapChain9_Present(CPU *c) {
+     auto *s = (IDirect3DSwapChain9 *)com_host(ARG(0));
++    if (!s) RET(D3DERR_INVALIDCALL, 6);
+     RECT vr = view_rect();
+     const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
+     HRESULT hr = s->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)), ARG(5));
+@@ -472,6 +581,7 @@ void B_IDirect3DSwapChain9_Present(CPU *c) {
+ 
+ void B_IDirect3DSwapChain9_GetPresentParameters(CPU *c) {
+     auto *s = (IDirect3DSwapChain9 *)com_host(ARG(0));
++    if (!s) RET(D3DERR_INVALIDCALL, 2);
+     D3DPRESENT_PARAMETERS pp;
+     HRESULT hr = s->GetPresentParameters(&pp);
+     uint32_t g = ARG(1);
+@@ -498,6 +608,7 @@ void B_IDirect3DDevice9_UpdateTexture(CPU *c) {
+     auto *dev = (IDirect3DDevice9 *)com_host(ARG(0));
+     auto *src = (IDirect3DBaseTexture9 *)com_host(ARG(1));
+     auto *dst = (IDirect3DBaseTexture9 *)com_host(ARG(2));
++    if (!dev || !src || !dst) RET(D3DERR_INVALIDCALL, 3);
+     shadow_flush(src);
+     RET(dev->UpdateTexture(src, dst), 3);
+ }
+@@ -506,6 +617,7 @@ void B_IDirect3DDevice9_UpdateSurface(CPU *c) {
+     auto *dev = (IDirect3DDevice9 *)com_host(ARG(0));
+     auto *src = (IDirect3DSurface9 *)com_host(ARG(1));
+     auto *dst = (IDirect3DSurface9 *)com_host(ARG(3));
++    if (!dev || !src || !dst) RET(D3DERR_INVALIDCALL, 5);
+     shadow_flush(src);
+     RET(dev->UpdateSurface(src, (const RECT *)GPTR(ARG(2)), dst, (const POINT *)GPTR(ARG(4))), 5);
+ }
+@@ -672,16 +784,22 @@ void lock_rect_common(CPU *c, void *obj, uint32_t sub, const D3DSURFACE_DESC &de
+ }
+ 
+ void B_IDirect3DSurface9_LockRect(CPU *c) {
+-    auto *s = (IDirect3DSurface9 *)com_host(ARG(0));
++    std::lock_guard<std::recursive_mutex> guard(g_lock);
++    ComLookup lookup;
++    auto *s = (IDirect3DSurface9 *)lookup_locked(ARG(0), &lookup, "lock-rejected", c);
++    if (!s || !ARG(1) || lookup.slot.iface != IFACE_IDirect3DSurface9) RET(D3DERR_INVALIDCALL, 4);
++    trace_com("lock-begin", lookup, c);
+     const RECT *r = (const RECT *)GPTR(ARG(2));
+     D3DSURFACE_DESC desc;
+-    s->GetDesc(&desc);
++    HRESULT desc_hr = s->GetDesc(&desc);
++    trace_com("lock-desc", lookup, c, desc_hr);
++    if (FAILED(desc_hr)) RET(desc_hr, 4);
+     void *bt; uint32_t bsub; HRESULT hr;
+     if (bc_surface_target(s, &bt, &bsub) &&
+         bc_lock(bt, bsub, desc.Width, desc.Height, r, ARG(3), ARG(1),
+                 [&](D3DLOCKED_RECT *l, const RECT *rr) { return s->LockRect(l, rr, ARG(3)); }, &hr))
+         RET(hr, 4);
+-    D3DLOCKED_RECT lr;
++    D3DLOCKED_RECT lr = {};
+     hr = s->LockRect(&lr, r, ARG(3));
+     size_t bytes = rect_bytes(desc, nullptr, lr.Pitch);
+     lock_rect_common(c, s, 0, desc, hr, lr, r, ARG(3), ARG(1), [s, bytes](const uint8_t *src) {
+@@ -695,7 +813,9 @@ void B_IDirect3DSurface9_LockRect(CPU *c) {
+ }
+ 
+ void B_IDirect3DSurface9_UnlockRect(CPU *c) {
++    std::lock_guard<std::recursive_mutex> guard(g_lock);
+     auto *s = (IDirect3DSurface9 *)com_host(ARG(0));
++    if (!s) RET(D3DERR_INVALIDCALL, 1);
+     void *bt; uint32_t bsub;
+     if (bc_surface_target(s, &bt, &bsub)) bc_unlock(bt, bsub);
+     shadow_end(s, 0);
+@@ -704,6 +824,7 @@ void B_IDirect3DSurface9_UnlockRect(CPU *c) {
+ 
+ void B_IDirect3DTexture9_LockRect(CPU *c) {
+     auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 5);
+     uint32_t level = ARG(1);
+     const RECT *r = (const RECT *)GPTR(ARG(3));
+     D3DSURFACE_DESC desc;
+@@ -727,6 +848,7 @@ void B_IDirect3DTexture9_LockRect(CPU *c) {
+ 
+ void B_IDirect3DTexture9_UnlockRect(CPU *c) {
+     auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 2);
+     bc_unlock(t, ARG(1));
+     shadow_end(t, ARG(1));
+     RET(t->UnlockRect(ARG(1)), 2);
+@@ -734,6 +856,7 @@ void B_IDirect3DTexture9_UnlockRect(CPU *c) {
+ 
+ void B_IDirect3DCubeTexture9_LockRect(CPU *c) {
+     auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 6);
+     uint32_t face = ARG(1), level = ARG(2);
+     const RECT *r = (const RECT *)GPTR(ARG(4));
+     D3DSURFACE_DESC desc;
+@@ -750,6 +873,7 @@ void B_IDirect3DCubeTexture9_LockRect(CPU *c) {
+ 
+ void B_IDirect3DCubeTexture9_UnlockRect(CPU *c) {
+     auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 3);
+     bc_unlock(t, ARG(1) << 16 | ARG(2));
+     shadow_end(t, ARG(1) << 16 | ARG(2));
+     RET(t->UnlockRect((D3DCUBEMAP_FACES)ARG(1), ARG(2)), 3);
+@@ -768,6 +892,7 @@ static void lock_box_common(void *obj, uint32_t sub, const D3DVOLUME_DESC &desc,
+ 
+ void B_IDirect3DVolumeTexture9_LockBox(CPU *c) {
+     auto *t = (IDirect3DVolumeTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 5);
+     D3DVOLUME_DESC desc;
+     t->GetLevelDesc(ARG(1), &desc);
+     D3DLOCKED_BOX lb;
+@@ -779,12 +904,14 @@ void B_IDirect3DVolumeTexture9_LockBox(CPU *c) {
+ 
+ void B_IDirect3DVolumeTexture9_UnlockBox(CPU *c) {
+     auto *t = (IDirect3DVolumeTexture9 *)com_host(ARG(0));
++    if (!t) RET(D3DERR_INVALIDCALL, 2);
+     shadow_end(t, ARG(1));
+     RET(t->UnlockBox(ARG(1)), 2);
+ }
+ 
+ void B_IDirect3DVolume9_LockBox(CPU *c) {
+     auto *v = (IDirect3DVolume9 *)com_host(ARG(0));
++    if (!v) RET(D3DERR_INVALIDCALL, 4);
+     D3DVOLUME_DESC desc;
+     v->GetDesc(&desc);
+     D3DLOCKED_BOX lb;
+@@ -796,16 +923,23 @@ void B_IDirect3DVolume9_LockBox(CPU *c) {
+ 
+ void B_IDirect3DVolume9_UnlockBox(CPU *c) {
+     auto *v = (IDirect3DVolume9 *)com_host(ARG(0));
++    if (!v) RET(D3DERR_INVALIDCALL, 1);
+     shadow_end(v, 0);
+     RET(v->UnlockBox(), 1);
+ }
+ 
+ template <class B, class D>
+ static void buffer_lock(CPU *c) {
++    std::lock_guard<std::recursive_mutex> guard(g_lock);
+     auto *b = (B *)com_host(ARG(0));
++    if (!b || !ARG(3)) {
++        if (ARG(3)) M32(ARG(3)) = 0;
++        RET(D3DERR_INVALIDCALL, 5);
++    }
+     uint32_t off = ARG(1), size = ARG(2), flags = ARG(4);
+     D desc;
+-    b->GetDesc(&desc);
++    HRESULT desc_hr = b->GetDesc(&desc);
++    if (FAILED(desc_hr)) { M32(ARG(3)) = 0; RET(desc_hr, 5); }
+     if (off > desc.Size) off = desc.Size;
+     if (size == 0 || (uint64_t)off + size > desc.Size) size = desc.Size - off;
+     void *p = nullptr;
+@@ -817,7 +951,9 @@ static void buffer_lock(CPU *c) {
+ 
+ template <class B>
+ static void buffer_unlock(CPU *c) {
++    std::lock_guard<std::recursive_mutex> guard(g_lock);
+     auto *b = (B *)com_host(ARG(0));
++    if (!b) RET(D3DERR_INVALIDCALL, 1);
+     shadow_end(b, 0);
+     RET(b->Unlock(), 1);
+ }
+@@ -831,6 +967,7 @@ void B_IDirect3DIndexBuffer9_Unlock(CPU *c) { buffer_unlock<IDirect3DIndexBuffer
+ 
+ void B_IDirect3DSurface9_GetContainer(CPU *c) {
+     auto *s = (IDirect3DSurface9 *)com_host(ARG(0));
++    if (!s) RET(D3DERR_INVALIDCALL, 3);
+     GUID iid;
+     memcpy(&iid, GPTR(ARG(1)), sizeof iid);
+     void *out = nullptr;
+@@ -842,6 +979,7 @@ void B_IDirect3DSurface9_GetContainer(CPU *c) {
+ 
+ void B_IDirect3DVolume9_GetContainer(CPU *c) {
+     auto *v = (IDirect3DVolume9 *)com_host(ARG(0));
++    if (!v) RET(D3DERR_INVALIDCALL, 3);
+     GUID iid;
+     memcpy(&iid, GPTR(ARG(1)), sizeof iid);
+     void *out = nullptr;
+diff --git a/runtime/d3d9_bridge.h b/runtime/d3d9_bridge.h
+index 73dce73..dff71b4 100644
+--- a/runtime/d3d9_bridge.h
++++ b/runtime/d3d9_bridge.h
+@@ -3,6 +3,7 @@
+ #include <d3d9.h>
+ #include <cstdint>
+ #include <cstring>
++#include <type_traits>
+ 
+ extern "C" {
+ #include "rt.h"
+@@ -21,6 +22,12 @@ int d3d9_iface_from_iid(const GUID &iid);
+ 
+ template <class T, class R, class... P, class... A>
+ static inline R bridge_call(T *self, R (STDMETHODCALLTYPE T::*m)(P...), A... a) {
++    // Generated methods can encounter a retired wrapper. Preserve the ABI
++    // for getters and void methods as well as HRESULT-returning methods.
++    if (!self) {
++        if constexpr (std::is_same_v<R, HRESULT>) return D3DERR_INVALIDCALL;
++        else return R();
++    }
+     return (self->*m)(((P)(a))...);
+ }
+ 
 diff --git a/runtime/dinput.c b/runtime/dinput.c
 index cf786ba..8570c88 100644
 --- a/runtime/dinput.c
@@ -353,19 +951,104 @@ index cf786ba..8570c88 100644
      RET(0, 5);
  }
  SHIM(di_GetDeviceStatus) { RET(guid_eq(ARG(1), GUID_SysKeyboard) || guid_eq(ARG(1), GUID_SysMouse) ? 0 : 1, 2); }
+diff --git a/runtime/dispatch.c b/runtime/dispatch.c
+index 2224a51..06fde51 100644
+--- a/runtime/dispatch.c
++++ b/runtime/dispatch.c
+@@ -62,27 +62,43 @@ static GuestFn lookup(uint32_t a) {
+     return e ? e->fn : NULL;
+ }
+ 
+-/* Watchdog bookkeeping: the last import each thread called, its guest return
+- * address and a call counter, so a stall can be located from the log. */
++bool rt_is_callable(uint32_t addr) {
++    if (addr >= GUEST_THUNK_BASE) {
++        uint32_t i = (addr - GUEST_THUNK_BASE) / 4;
++        return (addr & 3u) == 0 &&
++               i < __atomic_load_n(&g_nthunks, __ATOMIC_ACQUIRE) && g_thunks[i].fn;
++    }
++    return lookup(addr) != NULL;
++}
++
++/* The watchdog counts imports and keeps a sample of each thread's guest context. */
+ #define WD_MAX 64
++#define WD_SAMPLE_MASK 255u
+ static struct { const char *name; uint32_t ret; volatile uint32_t calls; uint32_t tid, gtid, esi, ebx, esp; pthread_t th; } g_wd[WD_MAX];
+ static int g_wd_n;
+ static __thread int t_wd = -1;
+ 
+ static void wd_note(CPU *c, const char *name) {
++    if (t_wd >= WD_MAX) return;
+     if (t_wd < 0) {
+         t_wd = __atomic_fetch_add(&g_wd_n, 1, __ATOMIC_RELAXED);
+-        if (t_wd >= WD_MAX) t_wd = WD_MAX - 1;
++        if (t_wd >= WD_MAX) return;
+         g_wd[t_wd].tid = (uint32_t)gettid();
+         g_wd[t_wd].th = pthread_self();
+     }
++    uint32_t calls = __atomic_load_n(&g_wd[t_wd].calls, __ATOMIC_RELAXED) + 1;
++    __atomic_store_n(&g_wd[t_wd].calls, calls, __ATOMIC_RELAXED);
++#ifdef GAME_NEW_VEGAS
++    /* Count every import. The regular log records the first context and then
++     * one in 256, while the explicit guest trace still records every call. */
++    if (g_log_level <= 1 && ((calls - 1) & WD_SAMPLE_MASK)) return;
++#endif
+     g_wd[t_wd].name = name;
+     g_wd[t_wd].ret = M32(c->r[4]);
+     g_wd[t_wd].esi = c->r[6];
+     g_wd[t_wd].ebx = c->r[3];
+     g_wd[t_wd].esp = c->r[4];
+     g_wd[t_wd].gtid = M32(c->fs_base + 0x24);
+-    g_wd[t_wd].calls++;
+ }
+ 
+ /* MSVC RTTI class name of a guest object, or "?" */
+@@ -119,10 +135,11 @@ static void *wd_thread(void *arg) {
+     int lastf = -1;
+     for (int tick = 1;; tick++) {
+         sleep(5);
+-        int n = g_wd_n < WD_MAX ? g_wd_n : WD_MAX, f = platform_frame_count();
++        int n = __atomic_load_n(&g_wd_n, __ATOMIC_RELAXED), f = platform_frame_count();
++        if (n > WD_MAX) n = WD_MAX;
+         int report = tick % 6 == 0 || f == lastf;  /* every 30 s, or every 5 s while no frame is presented */
+         for (int i = 0; i < n; i++) {
+-            uint32_t k = g_wd[i].calls;
++            uint32_t k = __atomic_load_n(&g_wd[i].calls, __ATOMIC_RELAXED);
+             still[i] = k == last[i] ? still[i] + 5 : 0;
+             last[i] = k;
+         }
+@@ -132,8 +149,14 @@ static void *wd_thread(void *arg) {
+             for (int i = 0; i < n; i++)
+             {
+                 uint32_t e = g_wd[i].esi, ok = e >= 0x10000 && e < 0xFFFFFFF0u;
+-                LOG("  thread %d (tid %u, guest %u): last %s from %08x, %u calls%s; esi %08x [%08x %08x]",
+-                    i, g_wd[i].tid, g_wd[i].gtid, g_wd[i].name ? g_wd[i].name : "-", g_wd[i].ret, g_wd[i].calls,
++                LOG("  thread %d (tid %u, guest %u): %s %s from %08x, %u calls%s; esi %08x [%08x %08x]",
++                    i, g_wd[i].tid, g_wd[i].gtid,
++#ifdef GAME_NEW_VEGAS
++                    g_log_level <= 1 ? "sampled" : "last",
++#else
++                    "last",
++#endif
++                    g_wd[i].name ? g_wd[i].name : "-", g_wd[i].ret, last[i],
+                     still[i] >= 10 ? " (idle)" : "", e, ok ? M32(e) : 0, ok ? M32(e + 4) : 0);
+ #ifdef GAME_SKYRIM
+                 if (g_wd[i].ret == 0x5A1A30u) {  /* task wait loop: arg0 -> task, ebx = manager */
 diff --git a/runtime/dsound.c b/runtime/dsound.c
-index 3b6579e..0a18181 100644
+index 3b6579e..907afce 100644
 --- a/runtime/dsound.c
 +++ b/runtime/dsound.c
-@@ -23,9 +23,18 @@ typedef struct {
+@@ -23,10 +23,20 @@ typedef struct {
      double pos;         /* in frames */
      int playing, looping;
      uint32_t guest;     /* guest object */
 +    uint32_t spatial_iface;
++    uint32_t refs, spatial_refs, slot, generation;
 +    uint32_t spatial_params[16], spatial_pending[16], spatial_dirty;
  } DSBuf;
  
 -static HComClass k_ds8, k_dsb;
+-static SDL_mutex *g_mix_lock;
 +static HComClass k_ds8, k_dsb, k_listener, k_spatial_buffer;
 +static const uint8_t iid_listener[16] = {
 +    0x84, 0xfa, 0x9a, 0x27, 0x81, 0x49, 0xce, 0x11, 0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60,
@@ -374,10 +1057,11 @@ index 3b6579e..0a18181 100644
 +    0x86, 0xfa, 0x9a, 0x27, 0x81, 0x49, 0xce, 0x11, 0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60,
 +};
 +enum { DSBCAPS_CTRL3D = 0x10 };
- static SDL_mutex *g_mix_lock;
++static pthread_mutex_t g_mix_lock = PTHREAD_MUTEX_INITIALIZER;
  static DSBuf *g_bufs[MAX_BUFFERS];
  static SDL_AudioDeviceID g_dev;
-@@ -47,6 +56,7 @@ static inline float sample_at(DSBuf *b, uint32_t frame, int ch) {
+ static float g_master = 1.0f;
+@@ -47,11 +57,12 @@ static inline float sample_at(DSBuf *b, uint32_t frame, int ch) {
  }
  
  static void mix_cb(void *ud, Uint8 *stream, int len) {
@@ -385,7 +1069,18 @@ index 3b6579e..0a18181 100644
      (void)ud;
      float *out = (float *)stream;
      int frames = len / (int)(2 * sizeof(float));
-@@ -77,6 +87,10 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
+     memset(stream, 0, (size_t)len);
+-    SDL_LockMutex(g_mix_lock);
++    pthread_mutex_lock(&g_mix_lock);
+     for (int k = 0; k < MAX_BUFFERS; k++) {
+         DSBuf *b = g_bufs[k];
+         if (!b || b->primary || !b->playing || !b->d->size) continue;
+@@ -73,16 +84,19 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
+             }
+         }
+     }
+-    SDL_UnlockMutex(g_mix_lock);
++    pthread_mutex_unlock(&g_mix_lock);
      for (int i = 0; i < 2 * frames; i++) {
          if (out[i] > 1.0f) out[i] = 1.0f;
          else if (out[i] < -1.0f) out[i] = -1.0f;
@@ -396,70 +1091,309 @@ index 3b6579e..0a18181 100644
      }
  }
  
-@@ -120,7 +134,6 @@ static void buf_destroy(DSBuf *b) {
+ static void audio_open(void) {
+     if (g_dev) return;
+-    g_mix_lock = SDL_CreateMutex();
+     SDL_AudioSpec want = {0}, have;
+     want.freq = MIX_RATE;
+     want.format = AUDIO_F32SYS;
+@@ -96,20 +110,50 @@ static void audio_open(void) {
+     else SDL_PauseAudioDevice(g_dev, 0);
+ }
+ 
+-static uint32_t buf_register(DSBuf *b) {
+-    SDL_LockMutex(g_mix_lock);
+-    for (int k = 0; k < MAX_BUFFERS; k++)
+-        if (!g_bufs[k]) { g_bufs[k] = b; break; }
+-    SDL_UnlockMutex(g_mix_lock);
+-    b->guest = hcom_new(&k_dsb, b);
+-    return b->guest;
++/* The guest drains Release() until zero during cell changes. Keep the
++ * spatial interface's lifetime independent of the public buffer count.
++ * Both own the same DSBuf, which survives until BOTH counts reach zero.
++ * A single lock covers lookup through last use, including the mixer. */
++static void mix_unlock(pthread_mutex_t **m) { pthread_mutex_unlock(*m); }
++#define MIX_GUARD() \
++    pthread_mutex_t *mix_guard __attribute__((cleanup(mix_unlock))) = &g_mix_lock; \
++    pthread_mutex_lock(mix_guard)
++
++enum { DS_INVALIDCALL = 0x88780032u, DS_NOMEM = 0x8007000eu, DS_RETIRED = 4096 };
++static uint32_t retired[DS_RETIRED], retire_cursor, next_generation;
++
++static uint32_t iface_new(DSBuf *b, HComClass *k) {
++    uint32_t g = gmalloc(16);
++    if (!g) return 0;
++    M32(g) = k->vtbl;
++    M32(g + 4) = 1;
++    M32(g + 8) = b->slot;
++    M32(g + 12) = b->generation;
++    return g;
++}
++
++/* Leave the vtable callable for late Release calls. Retired addresses are
++ * never owners. Delay reuse, bounded to DS_RETIRED small guest objects. */
++static void iface_retire(uint32_t g) {
++    M32(g + 4) = 0;
++    M32(g + 8) = MAX_BUFFERS;
++    uint32_t *p = &retired[retire_cursor++ % DS_RETIRED];
++    if (*p) gfree(*p);
++    *p = g;
++}
++
++static DSBuf *buf_lookup(uint32_t g, int spatial) {
++    if (g < GUEST_HEAP_BASE + 16 || g > GUEST_HEAP_END - 16 || (g & 15)) return NULL;
++    uint32_t slot = M32(g + 8);
++    DSBuf *b = slot < MAX_BUFFERS ? g_bufs[slot] : NULL;
++    if (!b || b->generation != M32(g + 12)) return NULL;
++    if (spatial)
++        return b->spatial_iface == g && b->spatial_refs &&
++               M32(g) == (b->primary ? k_listener.vtbl : k_spatial_buffer.vtbl) ? b : NULL;
++    return b->guest == g && b->refs && M32(g) == k_dsb.vtbl ? b : NULL;
+ }
+ 
+ static void buf_destroy(DSBuf *b) {
+-    SDL_LockMutex(g_mix_lock);
+-    for (int k = 0; k < MAX_BUFFERS; k++)
+-        if (g_bufs[k] == b) g_bufs[k] = NULL;
+-    SDL_UnlockMutex(g_mix_lock);
+     if (--b->d->refs == 0) {
+         if (b->d->data) gfree(b->d->data);
+         free(b->d);
+@@ -117,50 +161,116 @@ static void buf_destroy(DSBuf *b) {
+     free(b);
+ }
+ 
++static uint32_t buf_register(DSBuf *b) {
++    for (unsigned i = 0; i < MAX_BUFFERS; i++) {
++        if (g_bufs[i]) continue;
++        b->slot = i;
++        b->generation = ++next_generation;
++        b->refs = 1;
++        b->spatial_refs = 0;
++        b->guest = iface_new(b, &k_dsb);
++        if (!b->guest) break;
++        g_bufs[i] = b;
++        return b->guest;
++    }
++    buf_destroy(b);
++    return 0;
++}
++
++static uint32_t buf_addref(DSBuf *b, int spatial) {
++    uint32_t g = spatial ? b->spatial_iface : b->guest;
++    uint32_t *refs = spatial ? &b->spatial_refs : &b->refs;
++    if (*refs != UINT32_MAX) ++*refs;
++    M32(g + 4) = *refs;
++    return *refs;
++}
++
++static uint32_t buf_release(uint32_t g, int spatial, uint32_t ret) {
++    DSBuf *b = buf_lookup(g, spatial);
++    if (!b) {
++        static unsigned rejected;
++        ++rejected;
++        if (rejected <= 8 || !(rejected & (rejected - 1)))
++            LOG("dsound: release-rejected guest=%08x spatial=%d ret=%08x total=%u", g, spatial, ret, rejected);
++        return 0;
++    }
++    uint32_t left = spatial ? --b->spatial_refs : --b->refs;
++    M32(g + 4) = left;
++    TRACE("dsound: release guest=%08x slot=%u gen=%u buffer=%u spatial=%u data=%d ret=%08x",
++          g, b->slot, b->generation, b->refs, b->spatial_refs, b->d->refs, ret);
++    if (spatial && !left) {
++        b->spatial_iface = 0;
++        iface_retire(g);
++    }
++    if (!b->refs && !b->spatial_refs) {
++        g_bufs[b->slot] = NULL;
++        iface_retire(b->guest);
++        buf_destroy(b);
++    }
++    return left;
++}
++
++#define GET_BUFFER(spatial, nargs) \
++    MIX_GUARD(); \
++    DSBuf *b = buf_lookup(ARG(0), spatial); \
++    if (!b) RET(DS_INVALIDCALL, nargs)
++
  /* ---------------- IDirectSoundBuffer8 ---------------- */
- #define B ((DSBuf *)hcom_host(ARG(0)))
- SHIM(dsb_QueryInterface) {
+-#define B ((DSBuf *)hcom_host(ARG(0)))
+-SHIM(dsb_QueryInterface) {
 -    /* IDirectSoundBuffer8 / IDirectSoundBuffer: same object. 3D/notify: not supported yet. */
-     uint8_t iid[16];
-     memcpy(iid, MEM + ARG(1), 16);
-     uint32_t d1 = iid[0] | iid[1] << 8 | iid[2] << 16 | (uint32_t)iid[3] << 24;
-@@ -129,6 +142,17 @@ SHIM(dsb_QueryInterface) {
-         M32(ARG(2)) = ARG(0);
-         RET(0, 3);
-     }
-+    DSBuf *b = B;
-+    if ((b->flags & DSBCAPS_CTRL3D) && guid_eq(ARG(1), b->primary ? iid_listener : iid_spatial_buffer)) {
-+        if (b->spatial_iface) hcom_addref(b->spatial_iface);
+-    uint8_t iid[16];
+-    memcpy(iid, MEM + ARG(1), 16);
+-    uint32_t d1 = iid[0] | iid[1] << 8 | iid[2] << 16 | (uint32_t)iid[3] << 24;
+-    if (d1 == 0x279AFA85u || d1 == 0x6825A449u || d1 == 0) { /* IDirectSoundBuffer, IDirectSoundBuffer8, IUnknown */
+-        hcom_addref(ARG(0));
+-        M32(ARG(2)) = ARG(0);
+-        RET(0, 3);
++static uint32_t buf_query(DSBuf *b, uint32_t iid, uint32_t out) {
++    uint32_t d1 = M32(iid);
++    if (d1 == 0x279AFA85u || d1 == 0x6825A449u || d1 == 0) {
++        buf_addref(b, 0);
++        M32(out) = b->guest;
++        return 0;
++    }
++    if ((b->flags & DSBCAPS_CTRL3D) && guid_eq(iid, b->primary ? iid_listener : iid_spatial_buffer)) {
++        if (b->spatial_iface) buf_addref(b, 1);
 +        else {
-+            b->spatial_iface = hcom_new(b->primary ? &k_listener : &k_spatial_buffer, b);
-+            hcom_addref(b->guest);
++            b->spatial_iface = iface_new(b, b->primary ? &k_listener : &k_spatial_buffer);
++            if (!b->spatial_iface) { M32(out) = 0; return DS_NOMEM; }
++            b->spatial_refs = 1;
 +            if (b->primary) LOG("dsound: created the 3D listener");
 +        }
-+        M32(ARG(2)) = b->spatial_iface;
-+        RET(0, 3);
-+    }
++        M32(out) = b->spatial_iface;
++        return 0;
+     }
      LOG("dsound: QueryInterface for unsupported %08x", d1);
-     M32(ARG(2)) = 0;
-     RET(E_NOINTERFACE_, 3);
-@@ -179,7 +203,10 @@ SHIM(dsb_GetPan) { M32(ARG(1)) = (uint32_t)B->pan; RET(0, 2); }
- SHIM(dsb_GetFrequency) { M32(ARG(1)) = B->freq ? B->freq : (uint32_t)B->rate; RET(0, 2); }
+-    M32(ARG(2)) = 0;
+-    RET(E_NOINTERFACE_, 3);
++    M32(out) = 0;
++    return E_NOINTERFACE_;
++}
++SHIM(dsb_QueryInterface) {
++    GET_BUFFER(0, 3);
++    RET(buf_query(b, ARG(1), ARG(2)), 3);
++}
++SHIM(dsb_AddRef) {
++    MIX_GUARD();
++    DSBuf *b = buf_lookup(ARG(0), 0);
++    RET(b ? buf_addref(b, 0) : 0, 1);
+ }
+-SHIM(dsb_AddRef) { RET(hcom_addref(ARG(0)), 1); }
+ SHIM(dsb_Release) {
+-    uint32_t left;
+-    DSBuf *b = B;
+-    if (hcom_release(ARG(0), &left)) buf_destroy(b);
+-    RET(left, 1);
++    MIX_GUARD();
++    RET(buf_release(ARG(0), 0, M32(c->r[4])), 1);
+ }
+ SHIM(dsb_GetCaps) {
++    GET_BUFFER(0, 2);
+     uint32_t p = ARG(1);
+-    M32(p + 4) = B->flags;
+-    M32(p + 8) = B->d->size;
++    M32(p + 4) = b->flags;
++    M32(p + 8) = b->d->size;
+     M32(p + 12) = 0;
+     M32(p + 16) = 0;
+     RET(0, 2);
+ }
+ SHIM(dsb_GetCurrentPosition) {
+-    DSBuf *b = B;
+-    SDL_LockMutex(g_mix_lock);
++    GET_BUFFER(0, 3);
+     uint32_t bpf = (uint32_t)(b->channels * b->bits / 8);
+     uint32_t play = b->primary || !b->d->size ? 0 : ((uint32_t)b->pos * bpf) % b->d->size;
+-    SDL_UnlockMutex(g_mix_lock);
+     uint32_t ahead = b->rate * bpf / 50; /* 20 ms */
+     if (ARG(1)) M32(ARG(1)) = play;
+     if (ARG(2)) M32(ARG(2)) = b->d->size ? (play + ahead) % b->d->size : 0;
+     RET(0, 3);
+ }
+ SHIM(dsb_GetFormat) {
+-    DSBuf *b = B;
++    GET_BUFFER(0, 4);
+     uint32_t p = ARG(1);
+     if (p) {
+         M16(p) = 1;
+@@ -174,18 +284,19 @@ SHIM(dsb_GetFormat) {
+     if (ARG(3)) M32(ARG(3)) = 18;
+     RET(0, 4);
+ }
+-SHIM(dsb_GetVolume) { M32(ARG(1)) = (uint32_t)B->volume; RET(0, 2); }
+-SHIM(dsb_GetPan) { M32(ARG(1)) = (uint32_t)B->pan; RET(0, 2); }
+-SHIM(dsb_GetFrequency) { M32(ARG(1)) = B->freq ? B->freq : (uint32_t)B->rate; RET(0, 2); }
++SHIM(dsb_GetVolume) { GET_BUFFER(0, 2); M32(ARG(1)) = (uint32_t)b->volume; RET(0, 2); }
++SHIM(dsb_GetPan) { GET_BUFFER(0, 2); M32(ARG(1)) = (uint32_t)b->pan; RET(0, 2); }
++SHIM(dsb_GetFrequency) { GET_BUFFER(0, 2); M32(ARG(1)) = b->freq ? b->freq : (uint32_t)b->rate; RET(0, 2); }
  SHIM(dsb_GetStatus) {
-     DSBuf *b = B;
+-    DSBuf *b = B;
 -    M32(ARG(1)) = (b->playing ? 1u : 0u) | (b->playing && b->looping ? 4u : 0u);
-+    SDL_LockMutex(g_mix_lock);
++    GET_BUFFER(0, 2);
 +    uint32_t status = (b->playing ? 1u : 0u) | (b->playing && b->looping ? 4u : 0u);
-+    SDL_UnlockMutex(g_mix_lock);
 +    M32(ARG(1)) = status;
      RET(0, 2);
  }
  SHIM(dsb_Initialize) { RET(0x88780082u, 3); } /* DSERR_ALREADYINITIALIZED */
-@@ -249,6 +276,123 @@ static const ShimFn k_dsb_fns[] = {
+ SHIM(dsb_Lock) {
++    GET_BUFFER(0, 8);
+     /* (this, offset, bytes, p1, n1, p2, n2, flags) */
+-    DSBuf *b = B;
+     uint32_t size = b->d->size;
+     uint32_t off = ARG(1), n = ARG(2), fl = ARG(7);
+     if (!size) { RET(0x88780032u, 8); }
+@@ -204,34 +315,29 @@ SHIM(dsb_Lock) {
+     RET(0, 8);
+ }
+ SHIM(dsb_Play) {
+-    DSBuf *b = B;
+-    SDL_LockMutex(g_mix_lock);
++    GET_BUFFER(0, 4);
+     b->playing = 1;
+     b->looping = (ARG(3) & 1) != 0;
+-    SDL_UnlockMutex(g_mix_lock);
+     RET(0, 4);
+ }
+ SHIM(dsb_SetCurrentPosition) {
+-    DSBuf *b = B;
++    GET_BUFFER(0, 2);
+     uint32_t bpf = (uint32_t)(b->channels * b->bits / 8);
+-    SDL_LockMutex(g_mix_lock);
+     b->pos = bpf ? (double)(ARG(1) / bpf) : 0;
+-    SDL_UnlockMutex(g_mix_lock);
+     RET(0, 2);
+ }
+ SHIM(dsb_SetFormat) {
+-    DSBuf *b = B;
++    GET_BUFFER(0, 2);
+     uint32_t w = ARG(1);
+     if (w) { b->channels = M16(w + 2); b->rate = (int)M32(w + 4); b->bits = M16(w + 14); }
+     RET(0, 2);
+ }
+-SHIM(dsb_SetVolume) { B->volume = (int32_t)ARG(1); RET(0, 2); }
+-SHIM(dsb_SetPan) { B->pan = (int32_t)ARG(1); RET(0, 2); }
+-SHIM(dsb_SetFrequency) { B->freq = ARG(1); RET(0, 2); }
++SHIM(dsb_SetVolume) { GET_BUFFER(0, 2); b->volume = (int32_t)ARG(1); RET(0, 2); }
++SHIM(dsb_SetPan) { GET_BUFFER(0, 2); b->pan = (int32_t)ARG(1); RET(0, 2); }
++SHIM(dsb_SetFrequency) { GET_BUFFER(0, 2); b->freq = ARG(1); RET(0, 2); }
+ SHIM(dsb_Stop) {
+-    SDL_LockMutex(g_mix_lock);
+-    B->playing = 0;
+-    SDL_UnlockMutex(g_mix_lock);
++    GET_BUFFER(0, 1);
++    b->playing = 0;
+     RET(0, 1);
+ }
+ SHIM(dsb_Unlock) { RET(0, 5); }
+@@ -239,7 +345,6 @@ SHIM(dsb_Restore) { RET(0, 1); }
+ SHIM(dsb_SetFX) { RET(E_NOTIMPL_, 4); }
+ SHIM(dsb_AcquireResources) { RET(0, 4); }
+ SHIM(dsb_GetObjectInPath) { RET(E_NOTIMPL_, 5); }
+-#undef B
+ 
+ static const ShimFn k_dsb_fns[] = {
+     shim_dsb_QueryInterface, shim_dsb_AddRef, shim_dsb_Release, shim_dsb_GetCaps, shim_dsb_GetCurrentPosition,
+@@ -249,6 +354,117 @@ static const ShimFn k_dsb_fns[] = {
      shim_dsb_Restore, shim_dsb_SetFX, shim_dsb_AcquireResources, shim_dsb_GetObjectInPath,
  };
  
 +/* Spatial interfaces retain DirectSound's parameters and deferred updates.
 + * Playback currently uses the existing stereo mixer. */
-+#define SPATIAL ((DSBuf *)hcom_host(ARG(0)))
 +SHIM(ds3d_QueryInterface) {
-+    DSBuf *b = SPATIAL;
-+    uint32_t guest = ARG(0);
-+    if (guid_eq(ARG(1), b->primary ? iid_listener : iid_spatial_buffer)) {
-+        M32(ARG(2)) = guest;
-+        hcom_addref(guest);
-+        RET(0, 3);
-+    }
-+    M32(c->r[4] + 4) = b->guest;
-+    shim_dsb_QueryInterface(c);
++    GET_BUFFER(1, 3);
++    RET(buf_query(b, ARG(1), ARG(2)), 3);
++}
++SHIM(ds3d_AddRef) {
++    MIX_GUARD();
++    DSBuf *b = buf_lookup(ARG(0), 1);
++    RET(b ? buf_addref(b, 1) : 0, 1);
 +}
 +SHIM(ds3d_Release) {
-+    DSBuf *b = SPATIAL;
-+    uint32_t left;
-+    if (hcom_release(ARG(0), &left)) {
-+        b->spatial_iface = 0;
-+        if (hcom_release(b->guest, NULL)) buf_destroy(b);
-+    }
-+    RET(left, 1);
++    MIX_GUARD();
++    RET(buf_release(ARG(0), 1, M32(c->r[4])), 1);
 +}
 +
 +static void spatial_set(DSBuf *b, unsigned offset, unsigned count, const void *values, int deferred) {
@@ -474,12 +1408,13 @@ index 3b6579e..0a18181 100644
 +}
 +
 +#define SPATIAL_GET(prefix, name, offset, count) \
-+    SHIM(prefix##_Get##name) { memcpy(MEM + ARG(1), SPATIAL->spatial_params + offset, (count) * 4); RET(0, 2); }
++    SHIM(prefix##_Get##name) { GET_BUFFER(1, 2); memcpy(MEM + ARG(1), b->spatial_params + offset, (count) * 4); RET(0, 2); }
 +#define SPATIAL_SET(prefix, name, offset, count) \
 +    SHIM(prefix##_Set##name) { \
++        GET_BUFFER(1, 2 + (count)); \
 +        uint32_t values[count]; \
 +        for (unsigned i = 0; i < (count); i++) values[i] = ARG(1 + i); \
-+        spatial_set(SPATIAL, offset, count, values, ARG(1 + (count)) == 1); \
++        spatial_set(b, offset, count, values, ARG(1 + (count)) == 1); \
 +        RET(0, 2 + (count)); \
 +    }
 +SPATIAL_GET(ds3d, AllParameters, 0, 16)
@@ -509,18 +1444,20 @@ index 3b6579e..0a18181 100644
 +#undef SPATIAL_SET
 +
 +SHIM(dsl_GetOrientation) {
-+    DSBuf *b = SPATIAL;
++    GET_BUFFER(1, 3);
 +    memcpy(MEM + ARG(1), b->spatial_params + 7, 12);
 +    memcpy(MEM + ARG(2), b->spatial_params + 10, 12);
 +    RET(0, 3);
 +}
 +SHIM(ds3b_GetConeAngles) {
-+    M32(ARG(1)) = SPATIAL->spatial_params[7];
-+    M32(ARG(2)) = SPATIAL->spatial_params[8];
++    GET_BUFFER(1, 3);
++    M32(ARG(1)) = b->spatial_params[7];
++    M32(ARG(2)) = b->spatial_params[8];
 +    RET(0, 3);
 +}
 +SHIM(ds3d_SetAllParameters) {
-+    spatial_set(SPATIAL, 1, 15, MEM + ARG(1) + 4, ARG(2) == 1);
++    GET_BUFFER(1, 3);
++    spatial_set(b, 1, 15, MEM + ARG(1) + 4, ARG(2) == 1);
 +    RET(0, 3);
 +}
 +static void spatial_commit(DSBuf *b) {
@@ -529,16 +1466,15 @@ index 3b6579e..0a18181 100644
 +    b->spatial_dirty = 0;
 +}
 +SHIM(dsl_CommitDeferredSettings) {
-+    SDL_LockMutex(g_mix_lock);
++    GET_BUFFER(1, 1);
 +    for (int i = 0; i < MAX_BUFFERS; i++)
 +        if (g_bufs[i] && g_bufs[i]->spatial_dirty) spatial_commit(g_bufs[i]);
-+    SDL_UnlockMutex(g_mix_lock);
 +    RET(0, 1);
 +}
-+#undef SPATIAL
++#undef GET_BUFFER
 +
 +static const ShimFn k_listener_fns[] = {
-+    shim_ds3d_QueryInterface, shim_dsb_AddRef, shim_ds3d_Release,
++    shim_ds3d_QueryInterface, shim_ds3d_AddRef, shim_ds3d_Release,
 +    shim_ds3d_GetAllParameters, shim_dsl_GetDistanceFactor, shim_dsl_GetDopplerFactor,
 +    shim_dsl_GetOrientation, shim_ds3d_GetPosition, shim_dsl_GetRolloffFactor, shim_ds3d_GetVelocity,
 +    shim_ds3d_SetAllParameters, shim_dsl_SetDistanceFactor, shim_dsl_SetDopplerFactor,
@@ -546,7 +1482,7 @@ index 3b6579e..0a18181 100644
 +    shim_dsl_CommitDeferredSettings,
 +};
 +static const ShimFn k_spatial_buffer_fns[] = {
-+    shim_ds3d_QueryInterface, shim_dsb_AddRef, shim_ds3d_Release,
++    shim_ds3d_QueryInterface, shim_ds3d_AddRef, shim_ds3d_Release,
 +    shim_ds3d_GetAllParameters, shim_ds3b_GetConeAngles, shim_ds3b_GetConeOrientation,
 +    shim_ds3b_GetConeOutsideVolume, shim_ds3b_GetMaxDistance, shim_ds3b_GetMinDistance,
 +    shim_ds3b_GetMode, shim_ds3d_GetPosition, shim_ds3d_GetVelocity,
@@ -558,7 +1494,13 @@ index 3b6579e..0a18181 100644
  /* ---------------- IDirectSound8 ---------------- */
  SHIM(ds_QueryInterface) { hcom_addref(ARG(0)); M32(ARG(2)) = ARG(0); RET(0, 3); }
  SHIM(ds_AddRef) { RET(hcom_addref(ARG(0)), 1); }
-@@ -260,6 +404,15 @@ SHIM(ds_CreateSoundBuffer) {
+@@ -256,21 +472,35 @@ SHIM(ds_Release) { uint32_t left; hcom_release(ARG(0), &left); RET(left, 1); }
+ SHIM(ds_CreateSoundBuffer) {
+     uint32_t desc = ARG(1);
+     DSBuf *b = calloc(1, sizeof *b);
++    if (!b) RET(DS_NOMEM, 4);
+     b->d = calloc(1, sizeof *b->d);
++    if (!b->d) { free(b); RET(DS_NOMEM, 4); }
      b->d->refs = 1;
      b->flags = M32(desc + 4);
      b->primary = (b->flags & 1) != 0;
@@ -574,20 +1516,47 @@ index 3b6579e..0a18181 100644
      b->channels = 2; b->bits = 16; b->rate = 44100;
      uint32_t wfx = M32(desc + 16);
      if (wfx) { b->channels = M16(wfx + 2); b->rate = (int)M32(wfx + 4); b->bits = M16(wfx + 14); }
-@@ -283,9 +436,12 @@ SHIM(ds_GetCaps) {
+     if (!b->primary) {
+         b->d->size = M32(desc + 8);
+         b->d->data = gmalloc(b->d->size ? b->d->size : 16);
++        if (!b->d->data) { buf_destroy(b); RET(DS_NOMEM, 4); }
+         memset(MEM + b->d->data, b->bits == 8 ? 0x80 : 0, b->d->size);
+     }
+     TRACE("dsound: buffer %u bytes %dch %dHz %dbit flags %x", b->d->size, b->channels, b->rate, b->bits, b->flags);
+-    M32(ARG(2)) = buf_register(b);
+-    RET(0, 4);
++    MIX_GUARD();
++    uint32_t g = buf_register(b);
++    M32(ARG(2)) = g;
++    RET(g ? 0 : DS_NOMEM, 4);
+ }
+ SHIM(ds_GetCaps) {
+     uint32_t p = ARG(1);
+@@ -282,14 +512,20 @@ SHIM(ds_GetCaps) {
+     RET(0, 2);
  }
  SHIM(ds_DuplicateSoundBuffer) {
-     DSBuf *src = hcom_host(ARG(1));
-+    if (src->primary) RET(0x88780032u, 3); /* DSERR_INVALIDCALL */
+-    DSBuf *src = hcom_host(ARG(1));
++    MIX_GUARD();
++    DSBuf *src = buf_lookup(ARG(1), 0);
++    if (!src || src->primary) RET(DS_INVALIDCALL, 3); /* DSERR_INVALIDCALL */
      DSBuf *b = calloc(1, sizeof *b);
++    if (!b) RET(DS_NOMEM, 3);
      *b = *src;
      b->d->refs++;
 +    b->spatial_iface = 0;
 +    b->spatial_dirty = 0;
      b->playing = 0;
      b->pos = 0;
-     M32(ARG(2)) = buf_register(b);
-@@ -309,6 +465,10 @@ SHIM(DirectSoundCreate8) {
+-    M32(ARG(2)) = buf_register(b);
+-    RET(0, 3);
++    uint32_t g = buf_register(b);
++    M32(ARG(2)) = g;
++    RET(g ? 0 : DS_NOMEM, 3);
+ }
+ SHIM(ds_SetCooperativeLevel) { RET(0, 3); }
+ SHIM(ds_Compact) { RET(0, 1); }
+@@ -309,6 +545,10 @@ SHIM(DirectSoundCreate8) {
      if (!init) {
          hcom_class_init(&k_ds8, "IDirectSound8", k_ds_fns, sizeof k_ds_fns / sizeof k_ds_fns[0]);
          hcom_class_init(&k_dsb, "IDirectSoundBuffer8", k_dsb_fns, sizeof k_dsb_fns / sizeof k_dsb_fns[0]);
@@ -743,6 +1712,126 @@ index 34944fb..372190b 100644
      /* merge with next */
      uint32_t nx = b + sz;
      if (nx < g_top && !BUSED(nx)) {
+diff --git a/runtime/hud_screen.cpp b/runtime/hud_screen.cpp
+index 0204d0b..90faa0a 100644
+--- a/runtime/hud_screen.cpp
++++ b/runtime/hud_screen.cpp
+@@ -364,6 +364,7 @@ void layout(RECT *hud, RECT *fav, RECT *fav_src) {
+ void B_IDirect3DDevice9_SetRenderTarget(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
+     auto *s = (IDirect3DSurface9 *)com_host(ARG(2));
++    if (!d || (ARG(2) && !s)) RET(D3DERR_INVALIDCALL, 3);
+     if (in_pass() && ARG(1) == 0) {
+         if (s && (s == g_from_rt || s == g_from_bb || s == g_rt)) { bind_rt(d); RET(0, 3); }
+         g_on_rt = false;  // the menu draws into a target of its own (filters)
+@@ -373,11 +374,13 @@ void B_IDirect3DDevice9_SetRenderTarget(CPU *c) {
+ void B_IDirect3DDevice9_SetDepthStencilSurface(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
+     auto *s = (IDirect3DSurface9 *)com_host(ARG(1));
++    if (!d || (ARG(1) && !s)) RET(D3DERR_INVALIDCALL, 2);
+     if (in_pass() && s && s == g_from_ds) s = g_ds;
+     RET((uint32_t)d->SetDepthStencilSurface(s), 2);
+ }
+ void B_IDirect3DDevice9_Clear(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 7);
+     uint32_t n = ARG(1);
+     const D3DRECT *rects = (const D3DRECT *)GPTR(ARG(2));
+     if (in_pass() && g_on_rt && n && rects) {
+@@ -391,6 +394,7 @@ void B_IDirect3DDevice9_Clear(CPU *c) {
+ }
+ void B_IDirect3DDevice9_SetViewport(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 2);
+     auto *v = (const D3DVIEWPORT9 *)GPTR(ARG(1));
+     if (in_pass() && g_on_rt && v) {
+         g_guest_vp = *v;
+@@ -402,12 +406,14 @@ void B_IDirect3DDevice9_SetViewport(CPU *c) {
+ }
+ void B_IDirect3DDevice9_GetViewport(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 2);
+     auto *v = (D3DVIEWPORT9 *)GPTR(ARG(1));
+     if (in_pass() && g_on_rt && v) { *v = g_guest_vp; RET(0, 2); }
+     RET((uint32_t)d->GetViewport(v), 2);
+ }
+ void B_IDirect3DDevice9_SetScissorRect(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 2);
+     auto *r = (const RECT *)GPTR(ARG(1));
+     if (in_pass() && g_on_rt && r) {
+         g_guest_sc = *r;
+@@ -419,6 +425,7 @@ void B_IDirect3DDevice9_SetScissorRect(CPU *c) {
+ }
+ void B_IDirect3DDevice9_GetScissorRect(CPU *c) {
+     auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
++    if (!d) RET(D3DERR_INVALIDCALL, 2);
+     auto *r = (RECT *)GPTR(ARG(1));
+     if (in_pass() && g_on_rt && r) { *r = g_guest_sc; RET(0, 2); }
+     RET((uint32_t)d->GetScissorRect(r), 2);
+diff --git a/runtime/input.c b/runtime/input.c
+index cb5de14..2e247b7 100644
+--- a/runtime/input.c
++++ b/runtime/input.c
+@@ -9,6 +9,9 @@ static struct {
+     uint8_t lt, rt;
+     int16_t lx, ly, rx, ry;
+ } g_virt;
++static uint16_t g_keyboard_buttons;
++static int16_t g_keyboard_x, g_keyboard_y;
++static int g_wasd[4];
+ static uint32_t g_packet;
+ static int g_nintendo;  /* swap A/B and X/Y on physical controllers */
+ 
+@@ -65,21 +68,29 @@ void input_handle_event(const SDL_Event *e) {
+     case SDL_KEYUP:
+         for (unsigned i = 0; i < sizeof k_keymap / sizeof k_keymap[0]; i++)
+             if (k_keymap[i].key == e->key.keysym.sym) {
+-                if (e->type == SDL_KEYDOWN) g_virt.buttons |= k_keymap[i].bit;
+-                else g_virt.buttons &= (uint16_t)~k_keymap[i].bit;
++                if (e->type == SDL_KEYDOWN) g_keyboard_buttons |= k_keymap[i].bit;
++                else g_keyboard_buttons &= (uint16_t)~k_keymap[i].bit;
+                 g_packet++;
+             }
+         {
+             /* WASD = left stick; tracked from events so scripted keys work too */
+-            static int held[4];
+             static const SDL_Keycode wasd[4] = {SDLK_w, SDLK_a, SDLK_s, SDLK_d};
+             for (int i = 0; i < 4; i++)
+-                if (e->key.keysym.sym == wasd[i]) held[i] = e->type == SDL_KEYDOWN;
+-            g_virt.lx = (int16_t)((held[3] ? 32767 : 0) - (held[1] ? 32767 : 0));
+-            g_virt.ly = (int16_t)((held[0] ? 32767 : 0) - (held[2] ? 32767 : 0));
++                if (e->key.keysym.sym == wasd[i]) g_wasd[i] = e->type == SDL_KEYDOWN;
++            g_keyboard_x = (int16_t)((g_wasd[3] - g_wasd[1]) * 32767);
++            g_keyboard_y = (int16_t)((g_wasd[0] - g_wasd[2]) * 32767);
+             g_packet++;
+         }
+         break;
++    case SDL_WINDOWEVENT:
++        if (e->window.event != SDL_WINDOWEVENT_FOCUS_LOST) break;
++        /* fallthrough */
++    case SDL_APP_WILLENTERBACKGROUND:
++        g_keyboard_buttons = 0;
++        g_keyboard_x = g_keyboard_y = 0;
++        memset(g_wasd, 0, sizeof(g_wasd));
++        g_packet++;
++        break;
+     }
+ }
+ 
+@@ -111,10 +122,11 @@ static void fill_state(int idx, uint32_t g) {
+         ry = (int16_t)~SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_RIGHTY);
+     }
+     if (idx == 0) {
+-        b |= g_virt.buttons | skip_tap();
++        b |= g_virt.buttons | g_keyboard_buttons | skip_tap();
+         if (g_virt.lt) lt = g_virt.lt;
+         if (g_virt.rt) rt = g_virt.rt;
+         if (g_virt.lx || g_virt.ly) { lx = g_virt.lx; ly = g_virt.ly; }
++        else if (g_keyboard_x || g_keyboard_y) { lx = g_keyboard_x; ly = g_keyboard_y; }
+         if (g_virt.rx || g_virt.ry) { rx = g_virt.rx; ry = g_virt.ry; }
+     }
+     { /* a new packet number whenever the reported state changes */
 diff --git a/runtime/kernel32.c b/runtime/kernel32.c
 index 7959c08..85a3e3c 100644
 --- a/runtime/kernel32.c
@@ -1093,6 +2182,18 @@ index 387f53d..f2001e8 100644
  const uint32_t g_dll_bases[] = {0x08000000u, 0x09000000u, 0};
 -#endif /* GAME_SKYRIM */
 +#endif
+diff --git a/runtime/rt.h b/runtime/rt.h
+index df5d5bc..7d28701 100644
+--- a/runtime/rt.h
++++ b/runtime/rt.h
+@@ -40,6 +40,7 @@ typedef struct { const char *dll; const char *name; ShimFn fn; } ShimDef;
+ 
+ /* Allocate a thunk address that dispatches to a host function. */
+ uint32_t rt_thunk(ShimFn fn, const char *name);
++bool rt_is_callable(uint32_t addr);
+ /* Look up an import by dll/name; returns a thunk (an aborting stub if unknown). */
+ uint32_t rt_import(const char *dll, const char *name);
+ uint32_t rt_import_opt(const char *dll, const char *name);
 diff --git a/runtime/shims.c b/runtime/shims.c
 index 77aebbc..ae4ef5d 100644
 --- a/runtime/shims.c
@@ -1156,10 +2257,77 @@ index b592409..0cb80f6 100644
      pthread_mutex_unlock(&g_ini_lock);
      RET(r, 6);
 diff --git a/runtime/touch.cpp b/runtime/touch.cpp
-index 1267073..4b21874 100644
+index 1267073..be39171 100644
 --- a/runtime/touch.cpp
 +++ b/runtime/touch.cpp
-@@ -56,10 +56,10 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES =
+@@ -1,5 +1,4 @@
+-// On-screen touch controls: a virtual Xbox pad (left stick, A/B/X/Y,
+-// shoulders, Start/Back) that feeds the game's XInput input, drawn over
++// On-screen touch controls: a virtual Xbox pad that feeds XInput, drawn over
+ // each frame with D3D9 just before Present.
+ //
+ // Available on Android; on desktop enable with LB_TOUCH=1 (mouse clicks
+@@ -14,13 +13,17 @@
+ #include <strings.h>
+ #include <cmath>
+ #include <string>
++#if defined(GAME_NEW_VEGAS) && defined(__ANDROID__)
++#include <time.h>
++#include <unistd.h>
++#endif
+ 
+ extern "C" void input_set_virtual(uint16_t buttons, int16_t lx, int16_t ly, int16_t rx, int16_t ry,
+                                   uint8_t lt, uint8_t rt);
+ 
+ namespace {
+ // Layout in units of screen height, anchored to a corner (ax, ay in {0,1}).
+-struct Button { const char *name; uint16_t bit; float ax, ay, dx, dy, r; uint32_t color; };
++struct Button { const char *name; uint16_t bit; float ax, ay, dx, dy, r; uint32_t color; int trigger = 0; };
+ const Button k_buttons[] = {
+     {"A", 0x1000, 1, 1, -0.20f, -0.14f, 0.075f, 0xFF40C040},
+     {"B", 0x2000, 1, 1, -0.08f, -0.27f, 0.075f, 0xFFE04040},
+@@ -30,6 +33,16 @@ const Button k_buttons[] = {
+     {"RB", 0x0200, 1, 0, -0.12f, 0.30f, 0.06f, 0xFFB0B0B0},
+     {"Back", 0x0020, 0, 0, 0.36f, 0.07f, 0.045f, 0xFFD0D0D0},
+     {"Start", 0x0010, 1, 0, -0.36f, 0.07f, 0.045f, 0xFFFFFFFF},
++#ifdef GAME_NEW_VEGAS
++    {"LT", 0, 0, 0, 0.27f, 0.20f, 0.055f, 0xFFD0D0D0, 1},
++    {"RT", 0, 1, 0, -0.27f, 0.20f, 0.055f, 0xFFD0D0D0, 2},
++    {"L3", 0x0040, 0, 0, 0.43f, 0.26f, 0.045f, 0xFFB0B0B0},
++    {"R3", 0x0080, 1, 0, -0.43f, 0.26f, 0.045f, 0xFFB0B0B0},
++    {"^", 0x0001, 0, 0, 0.24f, 0.34f, 0.043f, 0xFFD0D0D0},
++    {"V", 0x0002, 0, 0, 0.24f, 0.52f, 0.043f, 0xFFD0D0D0},
++    {"<", 0x0004, 0, 0, 0.15f, 0.43f, 0.043f, 0xFFD0D0D0},
++    {">", 0x0008, 0, 0, 0.33f, 0.43f, 0.043f, 0xFFD0D0D0},
++#endif
+ };
+ const int NB = sizeof k_buttons / sizeof k_buttons[0];
+ const float STICK_X = 0.24f, STICK_Y = -0.26f, STICK_R = 0.17f; // from bottom-left
+@@ -38,12 +51,21 @@ const float STICK_X = 0.24f, STICK_Y = -0.26f, STICK_R = 0.17f; // from bottom-l
+ const Button k_kbd = {"Keyboard", 0, 0, 0, 0.08f, 0.07f, 0.045f, 0xFFE0E0E0};
+ const int KBD = 100;          // Finger::button value for the keyboard button
+ 
+-struct Finger { SDL_FingerID id; int button; bool stick; float x, y; bool used; };
++enum { NO_STICK = -1, LEFT_STICK, RIGHT_STICK };
++#ifdef GAME_NEW_VEGAS
++const int STICK_COUNT = 2;
++const float RIGHT_X = 0.59f, RIGHT_Y = 0.75f, RIGHT_R = 0.13f;
++#else
++const int STICK_COUNT = 1;
++#endif
++struct Finger { SDL_FingerID id; int button, stick; float x, y; bool used; };
+ Finger g_fingers[10];
+-float g_stick_x, g_stick_y;   // knob offset, -1..1
++struct Stick { float x, y; };
++Stick g_sticks[STICK_COUNT];   // knob offsets, -1..1
+ bool g_available, g_decided, g_seen, g_was_on;
+ bool g_touch_on = true;       // the player's choice, kept in <save>/touch.cfg
+ uint16_t g_buttons;
++uint8_t g_triggers;
+ float g_aspect = 16.f / 9.f;  // width / height of the screen
+ 
+ // The game's VSync option byte, which the menu toggles and the settings save.
+@@ -56,16 +78,23 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES =
  bool available() {
      if (!g_decided) {
          g_decided = true;
@@ -1172,7 +2340,342 @@ index 1267073..4b21874 100644
          g_available = e && atoi(e);
  #endif
      }
-@@ -723,16 +723,15 @@ extern "C" void touch_setup_guest(void) {
+     return g_available;
+ }
+ 
++void release_controls() {
++    for (auto &finger : g_fingers) finger.used = false;
++    for (auto &stick : g_sticks) stick = {};
++    g_buttons = g_triggers = 0;
++    input_set_virtual(0, 0, 0, 0, 0, 0, 0);
++}
++
+ bool enabled() {
+     if (!available()) return false;
+     // The game loads and resets its own VSync value; ours always wins, and only
+@@ -75,13 +104,7 @@ bool enabled() {
+     M32(G_ASPECT_MENU) = ASPECT_FROM_RES;
+ #endif
+     bool on = g_touch_on;
+-    if (g_was_on && !on) {
+-        // Switched off in the menu: release everything the overlay was holding.
+-        for (auto &g : g_fingers) g.used = false;
+-        g_stick_x = g_stick_y = 0;
+-        g_buttons = 0;
+-        input_set_virtual(0, 0, 0, 0, 0, 0, 0);
+-    }
++    if (g_was_on && !on) release_controls();
+     g_was_on = on;
+     return on;
+ }
+@@ -92,9 +115,17 @@ void button_pos(const Button &b, float *x, float *y) {
+     *y = b.ay + b.dy;
+ }
+ 
+-void stick_pos(float *x, float *y) {
++float stick_pos(int stick, float *x, float *y) {
++#ifdef GAME_NEW_VEGAS
++    if (stick == RIGHT_STICK) {
++        *x = 1 - RIGHT_X / g_aspect;
++        *y = RIGHT_Y;
++        return RIGHT_R;
++    }
++#endif
+     *x = STICK_X / g_aspect;
+     *y = 1 + STICK_Y;
++    return STICK_R;
+ }
+ 
+ int hit_button(float x, float y) {
+@@ -107,30 +138,50 @@ int hit_button(float x, float y) {
+     return -1;
+ }
+ 
++int hit_stick(float x, float y) {
++#ifdef GAME_NEW_VEGAS
++    for (int i = 0; i < STICK_COUNT; i++) {
++        float cx, cy, r = stick_pos(i, &cx, &cy) * 1.25f;
++        float dx = (x - cx) * g_aspect, dy = y - cy;
++        if (dx * dx + dy * dy <= r * r) return i;
++    }
++    return NO_STICK;
++#else
++    return x < 0.5f ? LEFT_STICK : NO_STICK;
++#endif
++}
++
+ void update() {
+-    uint16_t b = 0;
+-    float sx = 0, sy = 0;
++    g_buttons = g_triggers = 0;
++    for (auto &stick : g_sticks) stick = {};
+     for (auto &f : g_fingers) {
+         if (!f.used) continue;
+-        if (f.stick) {
++        if (f.stick != NO_STICK) {
+             float cx, cy;
+-            stick_pos(&cx, &cy);
+-            sx = (f.x - cx) * g_aspect / STICK_R;
+-            sy = (f.y - cy) / STICK_R;
++            float radius = stick_pos(f.stick, &cx, &cy);
++            float sx = (f.x - cx) * g_aspect / radius;
++            float sy = (f.y - cy) / radius;
+             float l = std::sqrt(sx * sx + sy * sy);
+             if (l > 1) { sx /= l; sy /= l; }
++            g_sticks[f.stick] = {sx, sy};
+         } else {
+             // a finger may slide between buttons
+             if (f.button == KBD) continue;
+             int h = hit_button(f.x, f.y);
+             if (h >= 0) f.button = h;
+-            if (f.button >= 0) b |= k_buttons[f.button].bit;
++            if (f.button >= 0) {
++                g_buttons |= k_buttons[f.button].bit;
++                g_triggers |= k_buttons[f.button].trigger;
++            }
+         }
+     }
+-    g_buttons = b;
+-    g_stick_x = sx;
+-    g_stick_y = sy;
+-    input_set_virtual(b, (int16_t)(sx * 32767), (int16_t)(-sy * 32767), 0, 0, 0, 0);
++    auto axis = [](float x) { return static_cast<int16_t>(x * 32767); };
++    Stick left = g_sticks[LEFT_STICK], right = {};
++#ifdef GAME_NEW_VEGAS
++    right = g_sticks[RIGHT_STICK];
++#endif
++    input_set_virtual(g_buttons, axis(left.x), axis(-left.y), axis(right.x), axis(-right.y),
++                      g_triggers & 1 ? 255 : 0, g_triggers & 2 ? 255 : 0);
+ }
+ } // namespace
+ 
+@@ -145,6 +196,13 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
+     SDL_FingerID id;
+     bool down = false, up = false;
+     switch (e->type) {
++    case SDL_APP_WILLENTERBACKGROUND:
++    case SDL_APP_DIDENTERBACKGROUND:
++        release_controls();
++        return;
++    case SDL_WINDOWEVENT:
++        if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) release_controls();
++        return;
+     case SDL_FINGERDOWN: down = true; /* fallthrough */
+     case SDL_FINGERMOTION:
+         x = e->tfinger.x; y = e->tfinger.y; id = e->tfinger.fingerId; break;
+@@ -186,13 +244,23 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
+         f->id = id;
+         if (kbd) {
+             f->button = KBD;
+-            f->stick = false;
++            f->stick = NO_STICK;
+             platform_text_input(1);
+             return;
+         }
+         f->button = hit_button(x, y);
+-        // anything on the left half that is not a button drives the stick
+-        f->stick = f->button < 0 && x < 0.5f;
++        f->stick = f->button < 0 ? hit_stick(x, y) : NO_STICK;
++#ifdef GAME_NEW_VEGAS
++        // Keep the first finger on a stick in control until it lifts.
++        if (f->stick != NO_STICK) {
++            for (const auto &other : g_fingers) {
++                if (&other != f && other.used && other.stick == f->stick) {
++                    f->used = false;
++                    return;
++                }
++            }
++        }
++#endif
+     }
+     if (!f) return;
+     f->x = x;
+@@ -236,10 +304,140 @@ void quad(Vtx *v, float cx, float cy, float rx, float ry, float w, float h, uint
+     v[3] = q[2]; v[4] = q[1]; v[5] = q[3];
+ }
+ void quad(Vtx *v, float cx, float cy, float r, float w, float h, uint32_t color) { quad(v, cx, cy, r, r, w, h, color); }
++
++#ifdef GAME_NEW_VEGAS
++IDirect3DTexture9 *g_font;
++// Monospace 5x7 glyphs for the pad labels and performance counters.
++const struct { char c; uint8_t rows[7]; } k_glyphs[] = {
++    {'0', {14,17,19,21,25,17,14}}, {'1', {4,12,4,4,4,4,14}},
++    {'2', {14,17,1,2,4,8,31}},   {'3', {30,1,1,14,1,1,30}},
++    {'4', {2,6,10,18,31,2,2}},    {'5', {31,16,16,30,1,1,30}},
++    {'6', {14,16,16,30,17,17,14}}, {'7', {31,1,2,4,8,8,8}},
++    {'8', {14,17,17,14,17,17,14}}, {'9', {14,17,17,15,1,1,14}},
++    {'A', {14,17,17,31,17,17,17}}, {'B', {30,17,17,30,17,17,30}},
++    {'C', {14,17,16,16,16,17,14}}, {'F', {31,16,16,30,16,16,16}},
++    {'K', {17,18,20,24,20,18,17}}, {'L', {16,16,16,16,16,16,31}},
++    {'M', {17,27,21,21,17,17,17}}, {'P', {30,17,17,30,16,16,16}},
++    {'R', {30,17,17,30,20,18,17}}, {'S', {15,16,16,14,1,1,30}},
++    {'T', {31,4,4,4,4,4,4}},       {'U', {17,17,17,17,17,17,14}},
++    {'V', {0,4,4,4,21,14,4}},       {'X', {17,17,10,4,10,17,17}},
++    {'Y', {17,17,10,4,4,4,4}},    {'%', {25,26,2,4,8,11,19}},
++    {'-', {0,0,0,31,0,0,0}},      {'.', {0,0,0,0,0,12,12}},
++    {'^', {4,14,21,4,4,4,0}},    {'<', {0,4,8,31,8,4,0}},
++    {'>', {0,4,2,31,2,4,0}},
++};
++constexpr int FONT_WIDTH = 128, FONT_HEIGHT = 32;
++
++void make_font(IDirect3DDevice9 *d) {
++    if (FAILED(d->CreateTexture(FONT_WIDTH, FONT_HEIGHT, 1, 0, D3DFMT_A8R8G8B8,
++                                D3DPOOL_MANAGED, &g_font, nullptr))) return;
++    D3DLOCKED_RECT lock;
++    if (FAILED(g_font->LockRect(0, &lock, nullptr, 0))) {
++        g_font->Release();
++        g_font = nullptr;
++        return;
++    }
++    auto row = [&lock](int y) {
++        return reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(lock.pBits) + y * lock.Pitch);
++    };
++    for (int y = 0; y < FONT_HEIGHT; y++) memset(row(y), 0, FONT_WIDTH * sizeof(uint32_t));
++    row(7)[7] = 0xFFFFFFFF; // solid texel for the metrics background
++    for (const auto &glyph : k_glyphs) {
++        int index = glyph.c - ' ';
++        for (int y = 0; y < 7; y++)
++            for (int x = 0; x < 5; x++)
++                if (glyph.rows[y] & (16 >> x)) row((index / 16) * 8 + y)[(index % 16) * 8 + x] = 0xFFFFFFFF;
++    }
++    g_font->UnlockRect(0);
++}
++
++void text(Vtx *vertices, int &n, const char *label, float cx, float cy, float pixel, float w, float h) {
++    float x = cx - float(strlen(label) - 1) * 3 * pixel / g_aspect;
++    for (const char *s = label; *s; s++, x += 6 * pixel / g_aspect) {
++        if (*s == ' ') continue;
++        int index = SDL_toupper(*s) - ' ';
++        Vtx *v = vertices + 6 * n++;
++        quad(v, x, cy, 2.5f * pixel, 3.5f * pixel, w, h, 0xFFF6F5ED);
++        for (int i = 0; i < 6; i++) {
++            v[i].u = (float((index % 16) * 8) + 5 * v[i].u) / FONT_WIDTH;
++            v[i].v = (float((index / 16) * 8) + 7 * v[i].v) / FONT_HEIGHT;
++        }
++    }
++}
++
++unsigned presented_frames;
++
++void performance_label(char (&label)[64]) {
++    static uint64_t previous_tick;
++    static char last[64] = "FPS --  APP CPU --%  RAM --%";
++    const uint64_t now = SDL_GetPerformanceCounter();
++    const uint64_t frequency = SDL_GetPerformanceFrequency();
++    if (frequency && (!previous_tick || now - previous_tick >= frequency)) {
++        const double seconds = double(now - previous_tick) / frequency;
++        char cpu[12] = "--", ram[12] = "--";
++#ifdef __ANDROID__
++        static double previous_cpu = -1;
++        static const int cores = SDL_GetCPUCount();
++        struct timespec cpu_time = {};
++        if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu_time) == 0) {
++            double current_cpu = cpu_time.tv_sec + cpu_time.tv_nsec / 1.0e9;
++            if (previous_tick && previous_cpu >= 0 && cores > 0)
++                snprintf(cpu, sizeof(cpu), "%.1f", fmin(100.0, 100 * (current_cpu - previous_cpu) / (seconds * cores)));
++            previous_cpu = current_cpu;
++        }
++        static const long pages = sysconf(_SC_PHYS_PAGES);
++        if (FILE *stats = fopen("/proc/self/statm", "r")) {
++            unsigned long resident = 0;
++            if (fscanf(stats, "%*lu %lu", &resident) == 1 && pages > 0)
++                snprintf(ram, sizeof(ram), "%.1f", 100.0 * resident / pages);
++            fclose(stats);
++        }
++#endif
++        if (previous_tick)
++            snprintf(last, sizeof(last), "FPS %.1f  APP CPU %s%%  RAM %s%%", presented_frames / seconds, cpu, ram);
++        previous_tick = now;
++        presented_frames = 0;
++    }
++    memcpy(label, last, sizeof(last));
++}
++
++void draw_labels(IDirect3DDevice9 *d, bool controls, float w, float h) {
++    if (!g_font) make_font(d);
++    if (!g_font) return;
++    char metrics[64];
++    performance_label(metrics);
++    Vtx vertices[6 * 144];
++    int n = 0;
++    const float pixel = fminf(0.00265f, (g_aspect - 0.84f) / (6 * strlen(metrics) + 12));
++    quad(vertices + 6 * n++, 0.5f, 0.07f, (3 * strlen(metrics) + 5) * pixel, 5.5f * pixel,
++         w, h, 0xCD171916);
++    for (int i = 0; i < 6; i++) {
++        vertices[i].u = 7.5f / FONT_WIDTH;
++        vertices[i].v = 7.5f / FONT_HEIGHT;
++    }
++    text(vertices, n, metrics, 0.5f, 0.07f, pixel, w, h);
++    for (const auto &button : k_buttons) {
++        if (!controls) break;
++        float x, y;
++        button_pos(button, &x, &y);
++        text(vertices, n, button.name, x, y, strlen(button.name) > 2 ? 0.00235f : 0.0034f, w, h);
++    }
++    d->SetTexture(0, g_font);
++    d->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
++    d->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
++    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * n, vertices, sizeof(Vtx));
++}
++#endif
+ } // namespace
+ 
++#ifdef GAME_NEW_VEGAS
++void touch_record_present() { ++presented_frames; }
++#endif
++
+ void touch_draw(IDirect3DDevice9 *d) {
++#ifndef GAME_NEW_VEGAS
+     if (!available()) return;
++#endif
+     bool on = enabled();
+     IDirect3DSurface9 *bb = nullptr, *old = nullptr;
+     if (FAILED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) return;
+@@ -290,10 +488,10 @@ void touch_draw(IDirect3DDevice9 *d) {
+     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+     d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+ 
+-    Vtx v[6 * (NB + 2 + 11)];
++    Vtx v[6 * (NB + 2 * STICK_COUNT + 11)];
+     int n = 0;
+     // keyboard button: a disc with two rows of keys and a space bar
+-    {
++    if (available()) {
+         float kx, ky, r = k_kbd.r;
+         button_pos(k_kbd, &kx, &ky);
+         uint32_t a = platform_text_input(-1) ? 0xF0 : 0x90;
+@@ -306,21 +504,23 @@ void touch_draw(IDirect3DDevice9 *d) {
+     }
+     // the HUD (crosshair included) is on the second screen: a dot instead
+     if (hud_screen_crosshair()) quad(v + 6 * n++, 0.5f, 0.5f, 0.007f, w, h, 0xD0FFFFFF);
+-    float sx, sy;
+-    stick_pos(&sx, &sy);
+-    if (on) {
+-        quad(v + 6 * n++, sx, sy, STICK_R, w, h, 0x90FFFFFF);
+-        quad(v + 6 * n++, sx + g_stick_x * STICK_R / g_aspect, sy + g_stick_y * STICK_R, STICK_R * 0.45f, w, h,
+-             0xD0FFFFFF);
++    for (int i = 0; on && i < STICK_COUNT; i++) {
++        float sx, sy, r = stick_pos(i, &sx, &sy);
++        quad(v + 6 * n++, sx, sy, r, w, h, 0x90FFFFFF);
++        quad(v + 6 * n++, sx + g_sticks[i].x * r / g_aspect, sy + g_sticks[i].y * r,
++             r * 0.45f, w, h, 0xD0FFFFFF);
+     }
+     for (int i = 0; on && i < NB; i++) {
+         float bx, by;
+         button_pos(k_buttons[i], &bx, &by);
+         uint32_t col = k_buttons[i].color;
+-        uint32_t a = (g_buttons & k_buttons[i].bit) ? 0xF0 : 0x90;
++        uint32_t a = ((g_buttons & k_buttons[i].bit) || (g_triggers & k_buttons[i].trigger)) ? 0xF0 : 0x90;
+         quad(v + 6 * n++, bx, by, k_buttons[i].r, w, h, (col & 0xFFFFFF) | a << 24);
+     }
+     d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * n, v, sizeof(Vtx));
++#ifdef GAME_NEW_VEGAS
++    draw_labels(d, on, w, h);
++#endif
+     d->EndScene();
+     d->SetRenderTarget(0, old);
+     if (old) old->Release();
+@@ -723,16 +923,15 @@ extern "C" void touch_setup_guest(void) {
      load_cfg_marvel();
      return;
  #endif
@@ -1192,7 +2695,7 @@ index 1267073..4b21874 100644
      if (!available()) return;
      if (FILE *f = fopen(cfg_path().c_str(), "r")) {
          int t = 1, n = 0, k = 0;
-@@ -765,4 +764,5 @@ extern "C" void touch_setup_guest(void) {
+@@ -765,4 +964,5 @@ extern "C" void touch_setup_guest(void) {
          if (M32(q) == 1 && !strcmp((const char *)MEM + M32(q + 4), "Quit to Windows")) M32(q + 4) = quit;
      }
      LOG("touch: relabelled %d menu tables", n);

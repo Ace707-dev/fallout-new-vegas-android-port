@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$UnpackedExe,
     [string]$D3dxDll = "$env:WINDIR\SysWOW64\d3dx9_38.dll",
     [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
-    [ValidateSet('O0', 'O1')]
+    [ValidateSet('O0', 'O1', 'O2')]
     [string]$Optimization = 'O1',
     [ValidateRange(1, 16)]
     [int]$GeneratedJobs = 2
