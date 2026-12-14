@@ -301,12 +301,13 @@ def main():
     scene_update = b"void f_94AE40(CPU *c) {"
     scene_lookup = b"void f_8B70D0(CPU *c) {"
     candidate_search = b"void f_9F31C0(CPU *c) {"
+    queue_cleanup = b"void f_868850(CPU *c) {"
     sources = []
     for source in args.generated_dir.glob("exe_[0-9][0-9].c"):
         original = source.read_bytes()
         if any(symbol in original for symbol in
                (media, dependencies, transition, cleanup, outdoor, outdoor_reference, outdoor_release, exterior_draw,
-                load_object, load_descriptor, scene_update, scene_lookup, candidate_search)):
+                load_object, load_descriptor, scene_update, scene_lookup, candidate_search, queue_cleanup)):
             sources.append((source, original))
 
     patch_function(parser, sources, media, FAILURE + FALLTHROUGH, GUARDED + FALLTHROUGH, CLEANUP)
@@ -427,6 +428,32 @@ def main():
     lookup_sources = [(path, path.read_bytes()) for path, _ in lookup_sources]
     patch_function(parser, lookup_sources, b"void f_8AA4C0(CPU *c) {", SCENE_PROCESS_ASSIGN,
                    SCENE_PROCESS_TRACE, b"L_8AA91F:\n")
+
+    # The head of 0x11DE924 can be empty while its count is nonzero. Release
+    # only a real object, then let the original code remove the head either way.
+    queue_sources = [(path, path.read_bytes()) for path, original in sources if queue_cleanup in original]
+    patch_function(parser, queue_sources, queue_cleanup, prelude, b'#include "rt.h"\n' + prelude,
+                   b"L_868C53:\n")
+    queue_sources = [(path, path.read_bytes()) for path, _ in queue_sources]
+    lookup = (
+        b"    esp -= 4; M32(esp) = 0x868C7Du; SPILL(); f_877A30(c); RELOAD();\n"
+        b"    ecx = (uint32_t)(TL32((uint32_t)(eax)));\n"
+    )
+    release = (
+        b"    ecx = (uint32_t)(add32(ecx, (uint32_t)0x1Cu, &f));\n"
+        b"    esp -= 4; M32(esp) = 0x868C87u; SPILL(); f_401970(c); RELOAD();\n"
+    )
+    guarded_release = (
+        b"    if (ecx) {\n"
+        + b"".join(b"    " + line for line in release.splitlines(keepends=True))
+        + b"    } else {\n"
+        b"        static int reported;\n"
+        b"        if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))\n"
+        b'            LOG("queue 868C7D: skipped release of null entry at %08x", eax);\n'
+        b"    }\n"
+    )
+    patch_function(parser, queue_sources, queue_cleanup, lookup + release, lookup + guarded_release,
+                   b"    esp -= 4; M32(esp) = 0x868C95u; SPILL(); f_6BF8F0(c); RELOAD();\n")
 
     candidate_sources = [(path, path.read_bytes()) for path, original in sources if candidate_search in original]
     patch_function(parser, candidate_sources, candidate_search, prelude, b'#include "rt.h"\n' + prelude,
