@@ -284,16 +284,17 @@ index 5256c8d..4e94c15 100644
  
  
 diff --git a/android/app/jni/game/CMakeLists.txt b/android/app/jni/game/CMakeLists.txt
-index b31a15e..dd8a835 100644
+index b31a15e..b7aa6f2 100644
 --- a/android/app/jni/game/CMakeLists.txt
 +++ b/android/app/jni/game/CMakeLists.txt
-@@ -1,28 +1,50 @@
+@@ -1,28 +1,55 @@
  # The game: host runtime + recompiled code from port/runtime and port/gen.
  get_filename_component(PORT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSOLUTE)
 -file(GLOB GEN_SRC ${PORT}/gen/*.c)
 +set(LB_NEW_VEGAS_GEN_DIR "" CACHE PATH "Generated C directory for the New Vegas runtime")
 +set(LB_GEN_OPT -O2 CACHE STRING "Optimization level of generated C")
 +option(LB_THINLTO "Enable ThinLTO for the recompiled game and its runtime" OFF)
++option(LB_NV_LOW_OVERHEAD "Skip periodic profiling and diagnostic frame timings for New Vegas" OFF)
 +set(GEN_DIR "${PORT}/gen")
 +set(GAME_DEFINE GAME_SKYRIM)
 +if(LB_NEW_VEGAS_GEN_DIR)
@@ -333,6 +334,10 @@ index b31a15e..dd8a835 100644
  
  add_library(main SHARED ${RT_SRC} ${RT_CXX} $<TARGET_OBJECTS:lbgen>)
 -target_include_directories(main PRIVATE ${PORT}/runtime ${PORT}/gen ../sdlinc
++if(LB_NEW_VEGAS_GEN_DIR AND LB_NV_LOW_OVERHEAD)
++  set_property(SOURCE ${PORT}/runtime/main.c ${PORT}/runtime/dispatch.c ${PORT}/runtime/platform_sdl.c
++               APPEND PROPERTY COMPILE_DEFINITIONS LB_NV_LOW_OVERHEAD)
++endif()
 +target_include_directories(main PRIVATE "${PORT}/runtime" "${GEN_DIR}" ../sdlinc
      ../dxvk/include/native/directx ../dxvk/include/native/windows ../dxvk/include/native)
 -target_compile_definitions(main PRIVATE DXVK_NATIVE GAME_SKYRIM)
@@ -346,11 +351,49 @@ index b31a15e..dd8a835 100644
 +  target_compile_options(main PRIVATE -flto=thin)
 +  target_link_options(main PRIVATE -O2 -flto=thin "LINKER:--thinlto-jobs=2")
 +endif()
+diff --git a/runtime/cell_work.h b/runtime/cell_work.h
+new file mode 100644
+index 0000000..19f033c
+--- /dev/null
++++ b/runtime/cell_work.h
+@@ -0,0 +1,24 @@
++#pragma once
++#include <stdint.h>
++enum CellPhase { CW_PRESENT, CW_WAIT, CW_CREATE, CW_DECODE, CW_UPDATE, CW_TEMP, CW_LAND, CW_COUNT };
++#ifdef __cplusplus
++extern "C" {
++#endif
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++uint64_t cw_start(void);
++void cw_finish(int phase, uint64_t start);
++void cw_area(uint64_t start, uint64_t end);
++#else
++static inline uint64_t cw_start(void) { return 0; }
++static inline void cw_finish(int phase, uint64_t start) { (void)phase; (void)start; }
++static inline void cw_area(uint64_t start, uint64_t end) { (void)start; (void)end; }
++#endif
++#ifdef __cplusplus
++}
++struct CellTimer {
++    int phase;
++    uint64_t start;
++    explicit CellTimer(int p) : phase(p), start(cw_start()) {}
++    ~CellTimer() { cw_finish(phase, start); }
++};
++#endif
 diff --git a/runtime/d3d9_bcemu.cpp b/runtime/d3d9_bcemu.cpp
-index 08aad37..d5e5020 100644
+index 08aad37..597b2cb 100644
 --- a/runtime/d3d9_bcemu.cpp
 +++ b/runtime/d3d9_bcemu.cpp
-@@ -134,6 +134,7 @@ void bc_forget(void *obj) {
+@@ -6,6 +6,7 @@
+ //
+ // Enabled automatically when the device rejects DXT1, or with LB_BCEMU=1.
+ #include "d3d9_bridge.h"
++#include "cell_work.h"
+ #include <functional>
+ #include <map>
+ #include <mutex>
+@@ -134,6 +135,7 @@ void bc_forget(void *obj) {
  
  void B_IDirect3D9_CheckDeviceFormat(CPU *c) {
      auto *d3d = (IDirect3D9 *)com_host(ARG(0));
@@ -358,23 +401,27 @@ index 08aad37..d5e5020 100644
      uint32_t check = ARG(6);
      if (is_dxt(check) && ARG(4) == 0 && bc_emulating(d3d)) RET(D3D_OK, 7);
      RET(d3d->CheckDeviceFormat(ARG(1), (D3DDEVTYPE)ARG(2), (D3DFORMAT)ARG(3), ARG(4),
-@@ -155,6 +156,7 @@ static void tex_census(const char *kind, uint32_t w, uint32_t h, uint32_t levels
+@@ -154,7 +156,9 @@ static void tex_census(const char *kind, uint32_t w, uint32_t h, uint32_t levels
+ }
  
  void B_IDirect3DDevice9_CreateTexture(CPU *c) {
++    CellTimer timer(CW_CREATE);
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
 +    if (!d) RET(D3DERR_INVALIDCALL, 9);
      D3DFORMAT fmt = (D3DFORMAT)ARG(5);
      bool emu = is_dxt(fmt) && bc_emulating_dev(d);
      IDirect3DTexture9 *t = nullptr;
-@@ -171,6 +173,7 @@ void B_IDirect3DDevice9_CreateTexture(CPU *c) {
+@@ -170,7 +174,9 @@ void B_IDirect3DDevice9_CreateTexture(CPU *c) {
+ }
  
  void B_IDirect3DDevice9_CreateCubeTexture(CPU *c) {
++    CellTimer timer(CW_CREATE);
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
 +    if (!d) RET(D3DERR_INVALIDCALL, 8);
      D3DFORMAT fmt = (D3DFORMAT)ARG(4);
      bool emu = is_dxt(fmt) && bc_emulating_dev(d);
      IDirect3DCubeTexture9 *t = nullptr;
-@@ -204,6 +207,7 @@ static void put_desc(uint32_t g, const D3DSURFACE_DESC &d, D3DFORMAT fmt) {
+@@ -204,6 +210,7 @@ static void put_desc(uint32_t g, const D3DSURFACE_DESC &d, D3DFORMAT fmt) {
  
  void B_IDirect3DTexture9_GetLevelDesc(CPU *c) {
      auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
@@ -382,7 +429,7 @@ index 08aad37..d5e5020 100644
      D3DSURFACE_DESC d;
      HRESULT hr = t->GetLevelDesc(ARG(1), &d);
      if (SUCCEEDED(hr)) put_desc(ARG(2), d, bc_format(t));
-@@ -212,6 +216,7 @@ void B_IDirect3DTexture9_GetLevelDesc(CPU *c) {
+@@ -212,6 +219,7 @@ void B_IDirect3DTexture9_GetLevelDesc(CPU *c) {
  
  void B_IDirect3DCubeTexture9_GetLevelDesc(CPU *c) {
      auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
@@ -390,7 +437,7 @@ index 08aad37..d5e5020 100644
      D3DSURFACE_DESC d;
      HRESULT hr = t->GetLevelDesc(ARG(1), &d);
      if (SUCCEEDED(hr)) put_desc(ARG(2), d, bc_format(t));
-@@ -220,6 +225,7 @@ void B_IDirect3DCubeTexture9_GetLevelDesc(CPU *c) {
+@@ -220,6 +228,7 @@ void B_IDirect3DCubeTexture9_GetLevelDesc(CPU *c) {
  
  void B_IDirect3DSurface9_GetDesc(CPU *c) {
      auto *s = (IDirect3DSurface9 *)com_host(ARG(0));
@@ -398,7 +445,7 @@ index 08aad37..d5e5020 100644
      D3DSURFACE_DESC d;
      HRESULT hr = s->GetDesc(&d);
      D3DFORMAT f = D3DFMT_UNKNOWN;
-@@ -234,25 +240,41 @@ void B_IDirect3DSurface9_GetDesc(CPU *c) {
+@@ -234,25 +243,41 @@ void B_IDirect3DSurface9_GetDesc(CPU *c) {
  
  void B_IDirect3DTexture9_GetSurfaceLevel(CPU *c) {
      auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
@@ -413,7 +460,7 @@ index 08aad37..d5e5020 100644
 +    if (ARG(2)) {
 +        uint32_t guest_surface = SUCCEEDED(hr) ? d3d9_wrap(s, IFACE_IDirect3DSurface9) : 0;
 +        M32(ARG(2)) = guest_surface;
-+        if (guest_surface && g_log_level > 0)
++        if (guest_surface && g_log_level >= 2)
 +            fprintf(stderr, "d3d com: level-owner guest_tid=%u ret=%08x guest=%08x host=%p parent=%08x parent_host=%p level=%u\n",
 +                    M32(c->fs_base + 0x24u), M32(c->r[4]), guest_surface,
 +                    static_cast<void *>(s), ARG(0), static_cast<void *>(t), ARG(1));
@@ -434,7 +481,7 @@ index 08aad37..d5e5020 100644
 +    if (ARG(3)) {
 +        uint32_t guest_surface = SUCCEEDED(hr) ? d3d9_wrap(s, IFACE_IDirect3DSurface9) : 0;
 +        M32(ARG(3)) = guest_surface;
-+        if (guest_surface && g_log_level > 0)
++        if (guest_surface && g_log_level >= 2)
 +            fprintf(stderr, "d3d com: level-owner guest_tid=%u ret=%08x guest=%08x host=%p parent=%08x parent_host=%p face=%u level=%u\n",
 +                    M32(c->fs_base + 0x24u), M32(c->r[4]), guest_surface,
 +                    static_cast<void *>(s), ARG(0), static_cast<void *>(t), ARG(1), ARG(2));
@@ -442,11 +489,27 @@ index 08aad37..d5e5020 100644
      RET(hr, 4);
  }
  
+@@ -294,6 +319,7 @@ bool bc_unlock(void *tex, uint32_t sub) {
+     auto key = std::make_pair(tex, sub);
+     auto lk = g_locks.find(key);
+     if (lk == g_locks.end()) return true;
++    CellTimer timer(CW_DECODE);
+     decode_rect(f, g_levels[key], lk->second.r, lk->second.host, lk->second.host_pitch);
+     g_locks.erase(lk);
+     return true;
 diff --git a/runtime/d3d9_bridge.cpp b/runtime/d3d9_bridge.cpp
-index d94f3a7..204c483 100644
+index d94f3a7..44d43bc 100644
 --- a/runtime/d3d9_bridge.cpp
 +++ b/runtime/d3d9_bridge.cpp
-@@ -21,11 +21,75 @@ bool bc_surface_target(void *surf, void **tex, uint32_t *sub);
+@@ -2,6 +2,7 @@
+ // that need hand-written marshalling (structures with pointers, locks,
+ // presentation). Everything else is generated into d3d9_bridge_gen.cpp.
+ #include <SDL2/SDL.h>
++#include "cell_work.h"
+ #include <ctype.h>
+ #include <functional>
+ #include <vector>
+@@ -21,11 +22,76 @@ bool bc_surface_target(void *surf, void **tex, uint32_t *sub);
  // ---------------------------------------------------------------- registry
  namespace {
  struct IfaceInfo { const char *name = nullptr; uint32_t vtbl = 0; };
@@ -478,6 +541,7 @@ index d94f3a7..204c483 100644
 +size_t g_retired_cursor = 0;
 +
 +bool trace_surface_iface(int iface) {
++    if (g_log_level < 2) return false;
 +    return iface == IFACE_IDirect3DSurface9 || iface == IFACE_IDirect3DTexture9 ||
 +           iface == IFACE_IDirect3DCubeTexture9;
 +}
@@ -524,7 +588,7 @@ index d94f3a7..204c483 100644
  }
  
  void com_register_iface(int iface, const char *name, const ShimFn *fns, int n) {
-@@ -40,67 +104,94 @@ void com_register_iface(int iface, const char *name, const ShimFn *fns, int n) {
+@@ -40,67 +106,94 @@ void com_register_iface(int iface, const char *name, const ShimFn *fns, int n) {
  }
  
  void *com_host(uint32_t g) {
@@ -648,7 +712,7 @@ index d94f3a7..204c483 100644
      GUID iid;
      memcpy(&iid, GPTR(ARG(1)), sizeof iid);
      void *out = nullptr;
-@@ -204,9 +295,15 @@ static const char *gpu_vendor_choice() {
+@@ -204,9 +297,15 @@ static const char *gpu_vendor_choice() {
  
  void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
      auto *d3d = (IDirect3D9 *)com_host(ARG(0));
@@ -664,7 +728,7 @@ index d94f3a7..204c483 100644
      const char *v = gpu_vendor_choice();
      if (SUCCEEDED(hr) && id && strcmp(v, "keep")) {
          uint32_t ven = 0x8086, dev = 0x5912;                     // Intel HD 630
-@@ -313,6 +410,7 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
+@@ -313,6 +412,7 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
  // never let this fail: fall back to the platform window's size.
  void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
      auto *d3d = (IDirect3D9 *)com_host(ARG(0));
@@ -672,7 +736,7 @@ index d94f3a7..204c483 100644
      D3DDISPLAYMODE m = {};
      HRESULT hr = d3d->GetAdapterDisplayMode(ARG(1), &m);
      if (FAILED(hr) || !m.Width || !m.Height) {
-@@ -335,6 +433,7 @@ void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
+@@ -335,6 +435,7 @@ void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
  
  void B_IDirect3D9_CreateDevice(CPU *c) {
      auto *d3d = (IDirect3D9 *)com_host(ARG(0));
@@ -680,7 +744,7 @@ index d94f3a7..204c483 100644
      D3DPRESENT_PARAMETERS pp;
      pp_from_guest(ARG(5), &pp);
      LOG("CreateDevice %ux%u fmt=%d ds=%d/%d windowed(guest)=%u flags=%x interval=%x",
-@@ -356,6 +455,7 @@ void B_IDirect3D9_CreateDevice(CPU *c) {
+@@ -356,6 +457,7 @@ void B_IDirect3D9_CreateDevice(CPU *c) {
  // ---------------------------------------------------------------- device
  void B_IDirect3DDevice9_GetCreationParameters(CPU *c) {
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
@@ -688,7 +752,7 @@ index d94f3a7..204c483 100644
      D3DDEVICE_CREATION_PARAMETERS p;
      HRESULT hr = d->GetCreationParameters(&p);
      uint32_t g = ARG(1);
-@@ -368,6 +468,7 @@ void B_IDirect3DDevice9_GetCreationParameters(CPU *c) {
+@@ -368,6 +470,7 @@ void B_IDirect3DDevice9_GetCreationParameters(CPU *c) {
  
  void B_IDirect3DDevice9_CreateAdditionalSwapChain(CPU *c) {
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
@@ -696,7 +760,7 @@ index d94f3a7..204c483 100644
      D3DPRESENT_PARAMETERS pp;
      pp_from_guest(ARG(1), &pp);
      IDirect3DSwapChain9 *sc = nullptr;
-@@ -379,6 +480,7 @@ void B_IDirect3DDevice9_CreateAdditionalSwapChain(CPU *c) {
+@@ -379,6 +482,7 @@ void B_IDirect3DDevice9_CreateAdditionalSwapChain(CPU *c) {
  
  void B_IDirect3DDevice9_Reset(CPU *c) {
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
@@ -704,7 +768,7 @@ index d94f3a7..204c483 100644
      D3DPRESENT_PARAMETERS pp;
      pp_from_guest(ARG(1), &pp);
      { extern void hud_screen_reset(void); hud_screen_reset(); }
-@@ -436,6 +538,7 @@ static void bisect_present(void) {
+@@ -436,6 +540,7 @@ static void bisect_present(void) {
  
  void B_IDirect3DDevice9_Present(CPU *c) {
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
@@ -712,10 +776,13 @@ index d94f3a7..204c483 100644
      if (g_trace_from < 0) {
          const char *e = getenv("LB_D3DTRACE");
          g_trace_from = 1 << 30;
-@@ -450,6 +553,10 @@ void B_IDirect3DDevice9_Present(CPU *c) {
+@@ -449,7 +554,13 @@ void B_IDirect3DDevice9_Present(CPU *c) {
+     { extern void hud_screen_present(IDirect3DDevice9 *); hud_screen_present(d); }
      RECT vr = view_rect();
      const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
++    uint64_t start = cw_start();
      HRESULT hr = d->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)));
++    cw_finish(CW_PRESENT, start);
 +#ifdef GAME_NEW_VEGAS
 +    extern void touch_record_present();
 +    if (SUCCEEDED(hr)) touch_record_present();
@@ -723,7 +790,7 @@ index d94f3a7..204c483 100644
      platform_present_hook();
      bisect_present();
      RET(hr, 5);
-@@ -457,12 +564,14 @@ void B_IDirect3DDevice9_Present(CPU *c) {
+@@ -457,21 +568,26 @@ void B_IDirect3DDevice9_Present(CPU *c) {
  
  void B_IDirect3DDevice9_GetNPatchMode(CPU *c) {
      auto *d = (IDirect3DDevice9 *)com_host(ARG(0));
@@ -737,8 +804,12 @@ index d94f3a7..204c483 100644
 +    if (!s) RET(D3DERR_INVALIDCALL, 6);
      RECT vr = view_rect();
      const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
++    uint64_t start = cw_start();
      HRESULT hr = s->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)), ARG(5));
-@@ -472,6 +581,7 @@ void B_IDirect3DSwapChain9_Present(CPU *c) {
++    cw_finish(CW_PRESENT, start);
+     platform_present_hook();
+     RET(hr, 6);
+ }
  
  void B_IDirect3DSwapChain9_GetPresentParameters(CPU *c) {
      auto *s = (IDirect3DSwapChain9 *)com_host(ARG(0));
@@ -746,7 +817,11 @@ index d94f3a7..204c483 100644
      D3DPRESENT_PARAMETERS pp;
      HRESULT hr = s->GetPresentParameters(&pp);
      uint32_t g = ARG(1);
-@@ -498,6 +608,7 @@ void B_IDirect3DDevice9_UpdateTexture(CPU *c) {
+@@ -495,17 +611,21 @@ void B_IDirect3DSwapChain9_GetPresentParameters(CPU *c) {
+ // Sources may be system-memory textures written through a persistent lock
+ // pointer; push those writes to the host first.
+ void B_IDirect3DDevice9_UpdateTexture(CPU *c) {
++    CellTimer timer(CW_UPDATE);
      auto *dev = (IDirect3DDevice9 *)com_host(ARG(0));
      auto *src = (IDirect3DBaseTexture9 *)com_host(ARG(1));
      auto *dst = (IDirect3DBaseTexture9 *)com_host(ARG(2));
@@ -754,7 +829,9 @@ index d94f3a7..204c483 100644
      shadow_flush(src);
      RET(dev->UpdateTexture(src, dst), 3);
  }
-@@ -506,6 +617,7 @@ void B_IDirect3DDevice9_UpdateSurface(CPU *c) {
+ 
+ void B_IDirect3DDevice9_UpdateSurface(CPU *c) {
++    CellTimer timer(CW_UPDATE);
      auto *dev = (IDirect3DDevice9 *)com_host(ARG(0));
      auto *src = (IDirect3DSurface9 *)com_host(ARG(1));
      auto *dst = (IDirect3DSurface9 *)com_host(ARG(3));
@@ -762,7 +839,7 @@ index d94f3a7..204c483 100644
      shadow_flush(src);
      RET(dev->UpdateSurface(src, (const RECT *)GPTR(ARG(2)), dst, (const POINT *)GPTR(ARG(4))), 5);
  }
-@@ -672,16 +784,22 @@ void lock_rect_common(CPU *c, void *obj, uint32_t sub, const D3DSURFACE_DESC &de
+@@ -672,16 +792,22 @@ void lock_rect_common(CPU *c, void *obj, uint32_t sub, const D3DSURFACE_DESC &de
  }
  
  void B_IDirect3DSurface9_LockRect(CPU *c) {
@@ -771,12 +848,12 @@ index d94f3a7..204c483 100644
 +    ComLookup lookup;
 +    auto *s = (IDirect3DSurface9 *)lookup_locked(ARG(0), &lookup, "lock-rejected", c);
 +    if (!s || !ARG(1) || lookup.slot.iface != IFACE_IDirect3DSurface9) RET(D3DERR_INVALIDCALL, 4);
-+    trace_com("lock-begin", lookup, c);
++    if (g_log_level >= 2) trace_com("lock-begin", lookup, c);
      const RECT *r = (const RECT *)GPTR(ARG(2));
      D3DSURFACE_DESC desc;
 -    s->GetDesc(&desc);
 +    HRESULT desc_hr = s->GetDesc(&desc);
-+    trace_com("lock-desc", lookup, c, desc_hr);
++    if (g_log_level >= 2 || FAILED(desc_hr)) trace_com("lock-desc", lookup, c, desc_hr);
 +    if (FAILED(desc_hr)) RET(desc_hr, 4);
      void *bt; uint32_t bsub; HRESULT hr;
      if (bc_surface_target(s, &bt, &bsub) &&
@@ -788,7 +865,7 @@ index d94f3a7..204c483 100644
      hr = s->LockRect(&lr, r, ARG(3));
      size_t bytes = rect_bytes(desc, nullptr, lr.Pitch);
      lock_rect_common(c, s, 0, desc, hr, lr, r, ARG(3), ARG(1), [s, bytes](const uint8_t *src) {
-@@ -695,7 +813,9 @@ void B_IDirect3DSurface9_LockRect(CPU *c) {
+@@ -695,7 +821,9 @@ void B_IDirect3DSurface9_LockRect(CPU *c) {
  }
  
  void B_IDirect3DSurface9_UnlockRect(CPU *c) {
@@ -798,7 +875,7 @@ index d94f3a7..204c483 100644
      void *bt; uint32_t bsub;
      if (bc_surface_target(s, &bt, &bsub)) bc_unlock(bt, bsub);
      shadow_end(s, 0);
-@@ -704,6 +824,7 @@ void B_IDirect3DSurface9_UnlockRect(CPU *c) {
+@@ -704,6 +832,7 @@ void B_IDirect3DSurface9_UnlockRect(CPU *c) {
  
  void B_IDirect3DTexture9_LockRect(CPU *c) {
      auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
@@ -806,7 +883,7 @@ index d94f3a7..204c483 100644
      uint32_t level = ARG(1);
      const RECT *r = (const RECT *)GPTR(ARG(3));
      D3DSURFACE_DESC desc;
-@@ -727,6 +848,7 @@ void B_IDirect3DTexture9_LockRect(CPU *c) {
+@@ -727,6 +856,7 @@ void B_IDirect3DTexture9_LockRect(CPU *c) {
  
  void B_IDirect3DTexture9_UnlockRect(CPU *c) {
      auto *t = (IDirect3DTexture9 *)com_host(ARG(0));
@@ -814,7 +891,7 @@ index d94f3a7..204c483 100644
      bc_unlock(t, ARG(1));
      shadow_end(t, ARG(1));
      RET(t->UnlockRect(ARG(1)), 2);
-@@ -734,6 +856,7 @@ void B_IDirect3DTexture9_UnlockRect(CPU *c) {
+@@ -734,6 +864,7 @@ void B_IDirect3DTexture9_UnlockRect(CPU *c) {
  
  void B_IDirect3DCubeTexture9_LockRect(CPU *c) {
      auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
@@ -822,7 +899,7 @@ index d94f3a7..204c483 100644
      uint32_t face = ARG(1), level = ARG(2);
      const RECT *r = (const RECT *)GPTR(ARG(4));
      D3DSURFACE_DESC desc;
-@@ -750,6 +873,7 @@ void B_IDirect3DCubeTexture9_LockRect(CPU *c) {
+@@ -750,6 +881,7 @@ void B_IDirect3DCubeTexture9_LockRect(CPU *c) {
  
  void B_IDirect3DCubeTexture9_UnlockRect(CPU *c) {
      auto *t = (IDirect3DCubeTexture9 *)com_host(ARG(0));
@@ -830,7 +907,7 @@ index d94f3a7..204c483 100644
      bc_unlock(t, ARG(1) << 16 | ARG(2));
      shadow_end(t, ARG(1) << 16 | ARG(2));
      RET(t->UnlockRect((D3DCUBEMAP_FACES)ARG(1), ARG(2)), 3);
-@@ -768,6 +892,7 @@ static void lock_box_common(void *obj, uint32_t sub, const D3DVOLUME_DESC &desc,
+@@ -768,6 +900,7 @@ static void lock_box_common(void *obj, uint32_t sub, const D3DVOLUME_DESC &desc,
  
  void B_IDirect3DVolumeTexture9_LockBox(CPU *c) {
      auto *t = (IDirect3DVolumeTexture9 *)com_host(ARG(0));
@@ -838,7 +915,7 @@ index d94f3a7..204c483 100644
      D3DVOLUME_DESC desc;
      t->GetLevelDesc(ARG(1), &desc);
      D3DLOCKED_BOX lb;
-@@ -779,12 +904,14 @@ void B_IDirect3DVolumeTexture9_LockBox(CPU *c) {
+@@ -779,12 +912,14 @@ void B_IDirect3DVolumeTexture9_LockBox(CPU *c) {
  
  void B_IDirect3DVolumeTexture9_UnlockBox(CPU *c) {
      auto *t = (IDirect3DVolumeTexture9 *)com_host(ARG(0));
@@ -853,7 +930,7 @@ index d94f3a7..204c483 100644
      D3DVOLUME_DESC desc;
      v->GetDesc(&desc);
      D3DLOCKED_BOX lb;
-@@ -796,16 +923,23 @@ void B_IDirect3DVolume9_LockBox(CPU *c) {
+@@ -796,16 +931,23 @@ void B_IDirect3DVolume9_LockBox(CPU *c) {
  
  void B_IDirect3DVolume9_UnlockBox(CPU *c) {
      auto *v = (IDirect3DVolume9 *)com_host(ARG(0));
@@ -878,7 +955,7 @@ index d94f3a7..204c483 100644
      if (off > desc.Size) off = desc.Size;
      if (size == 0 || (uint64_t)off + size > desc.Size) size = desc.Size - off;
      void *p = nullptr;
-@@ -817,7 +951,9 @@ static void buffer_lock(CPU *c) {
+@@ -817,7 +959,9 @@ static void buffer_lock(CPU *c) {
  
  template <class B>
  static void buffer_unlock(CPU *c) {
@@ -888,7 +965,7 @@ index d94f3a7..204c483 100644
      shadow_end(b, 0);
      RET(b->Unlock(), 1);
  }
-@@ -831,6 +967,7 @@ void B_IDirect3DIndexBuffer9_Unlock(CPU *c) { buffer_unlock<IDirect3DIndexBuffer
+@@ -831,6 +975,7 @@ void B_IDirect3DIndexBuffer9_Unlock(CPU *c) { buffer_unlock<IDirect3DIndexBuffer
  
  void B_IDirect3DSurface9_GetContainer(CPU *c) {
      auto *s = (IDirect3DSurface9 *)com_host(ARG(0));
@@ -896,7 +973,7 @@ index d94f3a7..204c483 100644
      GUID iid;
      memcpy(&iid, GPTR(ARG(1)), sizeof iid);
      void *out = nullptr;
-@@ -842,6 +979,7 @@ void B_IDirect3DSurface9_GetContainer(CPU *c) {
+@@ -842,6 +987,7 @@ void B_IDirect3DSurface9_GetContainer(CPU *c) {
  
  void B_IDirect3DVolume9_GetContainer(CPU *c) {
      auto *v = (IDirect3DVolume9 *)com_host(ARG(0));
@@ -952,7 +1029,7 @@ index cf786ba..8570c88 100644
  }
  SHIM(di_GetDeviceStatus) { RET(guid_eq(ARG(1), GUID_SysKeyboard) || guid_eq(ARG(1), GUID_SysMouse) ? 0 : 1, 2); }
 diff --git a/runtime/dispatch.c b/runtime/dispatch.c
-index 2224a51..06fde51 100644
+index 2224a51..d885871 100644
 --- a/runtime/dispatch.c
 +++ b/runtime/dispatch.c
 @@ -62,27 +62,43 @@ static GuestFn lookup(uint32_t a) {
@@ -1003,12 +1080,15 @@ index 2224a51..06fde51 100644
  }
  
  /* MSVC RTTI class name of a guest object, or "?" */
-@@ -119,10 +135,11 @@ static void *wd_thread(void *arg) {
+@@ -119,21 +135,33 @@ static void *wd_thread(void *arg) {
      int lastf = -1;
      for (int tick = 1;; tick++) {
          sleep(5);
 -        int n = g_wd_n < WD_MAX ? g_wd_n : WD_MAX, f = platform_frame_count();
 +        int n = __atomic_load_n(&g_wd_n, __ATOMIC_RELAXED), f = platform_frame_count();
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++        { extern void nv_affinity_tick(int); nv_affinity_tick(f); }
++#endif
 +        if (n > WD_MAX) n = WD_MAX;
          int report = tick % 6 == 0 || f == lastf;  /* every 30 s, or every 5 s while no frame is presented */
          for (int i = 0; i < n; i++) {
@@ -1017,7 +1097,11 @@ index 2224a51..06fde51 100644
              still[i] = k == last[i] ? still[i] + 5 : 0;
              last[i] = k;
          }
-@@ -132,8 +149,14 @@ static void *wd_thread(void *arg) {
+         if (report && (f == lastf || tick % 6 == 0)) {
+             LOG("watchdog %ds: frames %d%s", tick * 5, f, f == lastf ? " (no new frames)" : "");
++#ifndef LB_NV_LOW_OVERHEAD
+             if (tick % 6 == 0) { extern void prof_report(void), cpu_report(void); prof_report(); cpu_report(); }
++#endif
              for (int i = 0; i < n; i++)
              {
                  uint32_t e = g_wd[i].esi, ok = e >= 0x10000 && e < 0xFFFFFFF0u;
@@ -1833,10 +1917,172 @@ index cb5de14..2e247b7 100644
      }
      { /* a new packet number whenever the reported state changes */
 diff --git a/runtime/kernel32.c b/runtime/kernel32.c
-index 7959c08..85a3e3c 100644
+index 7959c08..7c9dd29 100644
 --- a/runtime/kernel32.c
 +++ b/runtime/kernel32.c
-@@ -1292,9 +1292,10 @@ SHIM(GetTimeZoneInformation) {
+@@ -2,6 +2,7 @@
+ #define _GNU_SOURCE
+ #include "game.h"
+ #include "rt.h"
++#include "cell_work.h"
+ #include <ctype.h>
+ #include <dirent.h>
+ #include <errno.h>
+@@ -108,7 +109,7 @@ static void w_acquire(Waitable *w) {
+     }
+ }
+ 
+-static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t ms) {
++static uint32_t wait_objects_impl(uint32_t n, const uint32_t *hs, int all, uint32_t ms) {
+     Waitable *w[64];
+     if (n > 64) n = 64;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -172,6 +173,13 @@ static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t m
+     return WAIT_TIMEOUT;
+ }
+ 
++static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t ms) {
++    uint64_t start = ms ? cw_start() : 0;
++    uint32_t result = wait_objects_impl(n, hs, all, ms);
++    cw_finish(CW_WAIT, start);
++    return result;
++}
++
+ static Waitable *w_new(int kind) {
+     Waitable *w = calloc(1, sizeof *w);
+     w->kind = kind;
+@@ -305,7 +313,129 @@ void rt_host_affinity_begin(void) {
+ #endif
+ }
+ 
+-void rt_host_affinity_end(void) { pin_guest_thread(); }
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++#include <sys/system_properties.h>
++
++// Pixel 7 only. Keep the previous two-pair experiment as an opt-in control.
++static _Thread_local int nv_android_schedule;
++static int nv_apply_mask(int tid, const cpu_set_t *mask);
++// Use the thermal ceilings, not the momentary idle clock.
++// The watchdog owns state after registration and checks every five seconds.
++typedef struct { int middle, votes, hold; } NvPolicy;
++static int nv_choose_middle(NvPolicy *s, int mid, int big) {
++    if (mid <= 0 || big <= 0 || mid > 2348000 || big > 2850000) {
++        s->votes = 0;
++        return 0;
++    }
++    int change = s->middle ? (big >= 1826000 || mid * 100 <= big * 120)
++                           : (big <= 1600000 && mid * 100 >= big * 135);
++    s->votes = change ? (s->votes < 2 ? s->votes + 1 : 2) : 0;
++    if (s->hold > 0) --s->hold;
++    return s->votes == 2 && !s->hold ? !s->middle : s->middle;
++}
++static int nv_main_tid;
++static cpu_set_t nv_original, nv_middle;
++static int nv_cap(int cpu) {
++    char path[128];
++    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", cpu);
++    FILE *f = fopen(path, "r");
++    if (!f) return 0;
++    int khz = 0;
++    if (fscanf(f, "%d", &khz) != 1) khz = 0;
++    fclose(f);
++    return khz;
++}
++void nv_affinity_register(void) {
++    extern char g_save_dir[];
++    char device[PROP_VALUE_MAX], path[1100];
++    if (!__system_property_get("ro.product.device", device) || strcmp(device, "panther")) return;
++    snprintf(path, sizeof path, "%s/noadaptive.txt", g_save_dir);
++    if (!g_fast_set || g_guest_cpu >= 0 || access(path, F_OK) == 0) return;
++    cpu_set_t expected;
++    CPU_ZERO(&expected);
++    CPU_SET(6, &expected);
++    CPU_SET(7, &expected);
++    if (sched_getaffinity(0, sizeof nv_original, &nv_original) ||
++        !CPU_EQUAL(&nv_original, &expected)) return;
++    snprintf(path, sizeof path, "%s/adaptive.txt", g_save_dir);
++    if (access(path, F_OK) != 0) {
++        // Only the main game thread registers here. Leave nv_main_tid unset
++        // so the watchdog never overrides the scheduler's choice.
++        cpu_set_t performance = nv_original;
++        CPU_SET(4, &performance);
++        CPU_SET(5, &performance);
++        if (nv_apply_mask(0, &performance)) {
++            nv_android_schedule = 1;
++            LOG("android-cpu: ready tid=%d allowed=4-7", gettid());
++        } else {
++            int restored = nv_apply_mask(0, &nv_original);
++            LOG("android-cpu: mask verification failed tid=%d restored=%d", gettid(), restored);
++        }
++        return;
++    }
++    CPU_ZERO(&nv_middle);
++    CPU_SET(4, &nv_middle);
++    CPU_SET(5, &nv_middle);
++    __atomic_store_n(&nv_main_tid, gettid(), __ATOMIC_RELEASE);
++    LOG("adaptive-cpu: ready tid=%d initial=6-7", gettid());
++}
++static int nv_apply_mask(int tid, const cpu_set_t *mask) {
++    cpu_set_t actual;
++    return !sched_setaffinity(tid, sizeof *mask, mask) &&
++           !sched_getaffinity(tid, sizeof actual, &actual) && CPU_EQUAL(&actual, mask);
++}
++void nv_affinity_tick(int frames) {
++    static NvPolicy policy;
++    static int previous, failed, missing, report;
++    int tid = __atomic_load_n(&nv_main_tid, __ATOMIC_ACQUIRE);
++    if (!tid) return;
++    if (failed) {
++        if (nv_apply_mask(tid, &nv_original)) {
++            LOG("adaptive-cpu: restored 6-7 after error, disabled for this session");
++            __atomic_store_n(&nv_main_tid, 0, __ATOMIC_RELEASE);
++        }
++        return;
++    }
++    int running = frames > previous && previous > 0;
++    previous = frames;
++    int mid = running ? nv_cap(4) : 0;
++    int big = running ? nv_cap(6) : 0;
++    if (running && (!mid || !big)) {
++        if (!missing) LOG("adaptive-cpu: ceilings unavailable, defaulting to 6-7");
++        missing = 1;
++    } else if (running) missing = 0;
++    int next = nv_choose_middle(&policy, mid, big);
++    if (next == policy.middle) {
++        if (running && ++report >= 6) {
++            LOG("adaptive-cpu: group=%s mid_khz=%d big_khz=%d frame=%d",
++                next ? "4-5" : "6-7", mid, big, frames);
++            report = 0;
++        }
++        return;
++    }
++    if (!nv_apply_mask(tid, next ? &nv_middle : &nv_original)) {
++        LOG("adaptive-cpu: affinity check failed, reverting to 6-7");
++        if (nv_apply_mask(tid, &nv_original))
++            __atomic_store_n(&nv_main_tid, 0, __ATOMIC_RELEASE);
++        else failed = 1;
++        return;
++    }
++    policy = (NvPolicy){next, 0, 4};
++    report = 0;
++    LOG("adaptive-cpu: switch tid=%d group=%s mid_khz=%d big_khz=%d frame=%d",
++        tid, next ? "4-5" : "6-7", mid, big, frames);
++}
++#endif
++
++void rt_host_affinity_end(void) {
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++    // begin() is a no-op for these modes. Preserve the main thread's mask.
++    if (nv_android_schedule) return;
++    int tid = __atomic_load_n(&nv_main_tid, __ATOMIC_ACQUIRE);
++    if (tid && tid == gettid()) return;
++#endif
++    pin_guest_thread();
++}
+ 
+ void rt_thread_init(CPU *c) {
+     pin_guest_thread();
+@@ -1292,9 +1422,10 @@ SHIM(GetTimeZoneInformation) {
  }
  
  /* ===================== process / environment ===================== */
@@ -1848,7 +2094,27 @@ index 7959c08..85a3e3c 100644
  SHIM(GetEnvironmentStrings) { RET(g_env, 0); }
  SHIM(GetEnvironmentStringsW) { RET(g_envw, 0); }
  SHIM(FreeEnvironmentStringsA) { RET(1, 1); }
-@@ -2066,7 +2067,7 @@ static const ShimDef k32[] = {
+@@ -1354,7 +1485,18 @@ SHIM(OutputDebugStringW) {
+ SHIM(DebugBreak) { rt_fatal("guest DebugBreak"); }
+ SHIM(FatalAppExitA) { rt_fatal("FatalAppExit: %s", GSTR(ARG(1))); }
+ SHIM(ExitProcess) { LOG("ExitProcess(%u)", ARG(0)); fflush(NULL); _exit((int)ARG(0)); }
+-SHIM(TerminateProcess) { LOG("TerminateProcess(%u)", ARG(1)); fflush(NULL); _exit((int)ARG(1)); }
++SHIM(TerminateProcess) {
++    uint32_t status = ARG(1);
++    LOG("TerminateProcess(%u)", status);
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++    if (status == 0xC0000417u) {
++        extern void nv_report_crt_exit(const CPU *);
++        nv_report_crt_exit(c);
++    }
++#endif
++    fflush(NULL);
++    _exit((int)status);
++}
+ SHIM(RaiseException) {
+     uint32_t code = ARG(0);
+     if (code == 0x406D1388u) RET(0, 4);  /* MS_VC_EXCEPTION: SetThreadName for a debugger */
+@@ -2066,7 +2208,7 @@ static const ShimDef k32[] = {
      S(InterlockedIncrement) S(InterlockedDecrement) S(InterlockedExchange)
      S(GetTickCount) S(QueryPerformanceCounter) S(QueryPerformanceFrequency) S(GetSystemTimeAsFileTime)
      S(FileTimeToLocalFileTime) S(FileTimeToSystemTime) S(GetTimeZoneInformation)
@@ -1857,7 +2123,7 @@ index 7959c08..85a3e3c 100644
      S(FreeEnvironmentStringsW) S(SetEnvironmentVariableA) S(ExpandEnvironmentStringsA) S(GetStartupInfoA)
      S(GetStdHandle) S(SetStdHandle) S(SetHandleCount) S(GetVersionExA) S(VerifyVersionInfoA)
      S(VerSetConditionMask) S(IsDebuggerPresent) S(GetLastError) S(SetLastError)
-@@ -2090,8 +2091,12 @@ void k32_init(void) {
+@@ -2090,8 +2232,12 @@ void k32_init(void) {
      uint32_t m = GUEST_MISC_BASE;
      memset(MEM + m, 0, 0x10000);
      M32(m + 8) = GUEST_IMAGE_BASE;          /* PEB.ImageBaseAddress */
@@ -1872,7 +2138,7 @@ index 7959c08..85a3e3c 100644
      strcpy((char *)MEM + g_env, "OS=Windows_NT");
      g_envw = m + 0x1200;
 diff --git a/runtime/main.c b/runtime/main.c
-index 051bb20..e9f9d0f 100644
+index 051bb20..67c46c0 100644
 --- a/runtime/main.c
 +++ b/runtime/main.c
 @@ -96,8 +96,7 @@ static uint32_t load_pe(const char *path, uint32_t want_base, const char *modnam
@@ -1885,7 +2151,23 @@ index 051bb20..e9f9d0f 100644
      for (int i = 0; i < nsec; i++, sec += 40) {
          uint32_t vsz = rd32(sec + 8), va = rd32(sec + 12), rawsz = rd32(sec + 16), raw = rd32(sec + 20);
          uint32_t cp = rawsz < vsz ? rawsz : vsz;
-@@ -345,6 +344,10 @@ static void check_game_dir(void) {
+@@ -250,6 +249,15 @@ static _Unwind_Reason_Code bt_step(struct _Unwind_Context *ctx, void *arg) {
+     if (pc) print_pc(st->n, pc);
+     return ++st->n >= 48 ? _URC_END_OF_STACK : _URC_NO_REASON;
+ }
++#ifdef GAME_NEW_VEGAS
++void nv_report_crt_exit(const CPU *c) {
++    fprintf(stderr, "NV CRT invalid parameter: status=c0000417 tid=%d ret=%08x esp=%08x ebp=%08x\n",
++            gettid(), M32(c->r[4]), c->r[4], c->r[5]);
++    BtState st = {0};
++    _Unwind_Backtrace(bt_step, &st);
++    fflush(stderr);
++}
++#endif
+ static void on_crash(int sig, siginfo_t *si, void *ucv) {
+     ucontext_t *uc = ucv;
+     fprintf(stderr, "CRASH: signal %d code %d at address %p (thread %d)\n", sig, si->si_code, si->si_addr, gettid());
+@@ -345,6 +353,10 @@ static void check_game_dir(void) {
      }
  #ifdef GAME_SKYRIM
      static const char *const k_need[] = {GAME_EXE, DLL_D3DX9, DLL_EXTRA, "X3DAudio1_7.dll", "Data", NULL};
@@ -1896,7 +2178,7 @@ index 051bb20..e9f9d0f 100644
  #else
      static const char *const k_need[] = {GAME_EXE, DLL_D3DX9, DLL_EXTRA, NULL};
  #endif
-@@ -354,6 +357,7 @@ static void check_game_dir(void) {
+@@ -354,6 +366,7 @@ static void check_game_dir(void) {
              if (missing[0]) strncat(missing, ", ", sizeof missing - strlen(missing) - 1);
              strncat(missing, k_need[i], sizeof missing - strlen(missing) - 1);
          }
@@ -1904,7 +2186,7 @@ index 051bb20..e9f9d0f 100644
      int dats = 0;
      DIR *d = opendir(".");
      for (struct dirent *de; d && (de = readdir(d));) {
-@@ -361,6 +365,11 @@ static void check_game_dir(void) {
+@@ -361,6 +374,11 @@ static void check_game_dir(void) {
          if (n >= 8 && !strncasecmp(de->d_name, "GAME", 4) && !strcasecmp(de->d_name + n - 4, ".DAT")) dats++;
      }
      if (d) closedir(d);
@@ -1916,7 +2198,7 @@ index 051bb20..e9f9d0f 100644
  #ifdef GAME_SKYRIM
      {   /* 0.2: report whether the data folder is readable (0.1 found no archives on a phone) */
          static const char *const k_probe[] = {"Data", "Data/Skyrim.esm", "Data/Skyrim - Misc.bsa", NULL};
-@@ -384,12 +393,7 @@ static void check_game_dir(void) {
+@@ -384,12 +402,7 @@ static void check_game_dir(void) {
                       g_game_dir, strerror(errno));
          close(fd);
      }
@@ -1929,7 +2211,7 @@ index 051bb20..e9f9d0f 100644
      if (missing[0])
          rt_fatal("missing from %s: %s (the DLLs may also sit in a redist subfolder)", g_game_dir, missing);
  }
-@@ -422,6 +426,11 @@ int main(int argc, char **argv) {
+@@ -422,6 +435,11 @@ int main(int argc, char **argv) {
              mkdir(base, 0777);
              mkdir(g_save_dir, 0777);
              snprintf(logp, sizeof logp, "%s/log.txt", base);
@@ -1941,7 +2223,22 @@ index 051bb20..e9f9d0f 100644
              if (freopen(logp, "w", stderr)) setvbuf(stderr, NULL, _IOLBF, 0);
              if (!env) g_log_level = 1;
          }
-@@ -465,7 +474,11 @@ int main(int argc, char **argv) {
+@@ -456,7 +474,14 @@ int main(int argc, char **argv) {
+ #endif
+     CPU *c = rt_new_cpu();
+     rt_thread_init(c);
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++    { extern void nv_affinity_register(void); nv_affinity_register(); }
++#endif
++#ifndef LB_NV_LOW_OVERHEAD
+     { extern void prof_start(void); prof_start(); }
++#else
++    LOG("New Vegas: low overhead, periodic sampling disabled");
++#endif
+     if (argc > 4 && !strcmp(argv[3], "--bink-test")) return bink_test(c, argv[4], argc > 5 ? argv[5] : ".");
+     /* DLLs first so the exe's imports bind to their exports */
+     extern const char *const g_dll_modules[];
+@@ -465,7 +490,11 @@ int main(int argc, char **argv) {
      int ndll = 0;
      for (; g_dll_modules[ndll]; ndll++)
          dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]);
@@ -1953,7 +2250,7 @@ index 051bb20..e9f9d0f 100644
      extern void touch_setup_guest(void);
      touch_setup_guest();
      { extern void hud_screen_setup_guest(void); hud_screen_setup_guest(); }
-@@ -477,6 +490,7 @@ int main(int argc, char **argv) {
+@@ -477,6 +506,7 @@ int main(int argc, char **argv) {
      /* push a return address that ends the process when main returns */
      c->r[4] -= 4;
      M32(c->r[4]) = 0;
@@ -2182,6 +2479,92 @@ index 387f53d..f2001e8 100644
  const uint32_t g_dll_bases[] = {0x08000000u, 0x09000000u, 0};
 -#endif /* GAME_SKYRIM */
 +#endif
+diff --git a/runtime/platform_sdl.c b/runtime/platform_sdl.c
+index 01fe8b9..1b30c9e 100644
+--- a/runtime/platform_sdl.c
++++ b/runtime/platform_sdl.c
+@@ -3,12 +3,58 @@
+ #include "game.h"
+ #include "rt.h"
+ #include <SDL2/SDL.h>
++#include <time.h>
++#include "cell_work.h"
+ #ifndef __ANDROID__
+ #include <fcntl.h>
+ #endif
+ 
+ static SDL_Window *g_window;
+ static int g_frames;
++#if defined(__ANDROID__) && defined(GAME_NEW_VEGAS)
++// Dormant until the optional cell instrumentation announces its first area.
++static uint64_t cw_anchor, cw_totals[2][CW_COUNT];
++static _Thread_local int cw_presenter;
++static uint64_t cw_clock(clockid_t id) {
++    struct timespec ts;
++    if (clock_gettime(id, &ts)) return 0;
++    return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
++}
++void cw_area(uint64_t start, uint64_t end) {
++    if (end || !__atomic_load_n(&cw_anchor, __ATOMIC_RELAXED))
++        __atomic_store_n(&cw_anchor, end ? end : start, __ATOMIC_RELAXED);
++}
++uint64_t cw_start(void) {
++    return __atomic_load_n(&cw_anchor, __ATOMIC_RELAXED) ? cw_clock(CLOCK_MONOTONIC) : 0;
++}
++void cw_finish(int phase, uint64_t start) {
++    if (!start) return;
++    uint64_t stop = cw_clock(CLOCK_MONOTONIC);
++    if (stop >= start)
++        __atomic_fetch_add(&cw_totals[!cw_presenter][phase], stop - start, __ATOMIC_RELAXED);
++}
++static void cw_frame(uint64_t now, uint64_t prev) {
++    static _Thread_local uint64_t last_cpu;
++    cw_presenter = 1;
++    uint64_t anchor = __atomic_load_n(&cw_anchor, __ATOMIC_RELAXED);
++    if (!anchor) return;
++    uint64_t cpu = cw_clock(CLOCK_THREAD_CPUTIME_ID);
++    double cpu_ms = last_cpu && cpu >= last_cpu ? (cpu-last_cpu)/1e6 : -1;
++    last_cpu = cpu;
++    double ms[2][CW_COUNT];
++    for (int t=0; t<2; ++t)
++        for (int p=0; p<CW_COUNT; ++p)
++            ms[t][p] = __atomic_exchange_n(&cw_totals[t][p], 0, __ATOMIC_RELAXED)/1e6;
++    if (!prev || now < prev || (now > anchor + 3000000000ULL && now-prev < 80000000ULL)) return;
++    LOG("cell-work: frame=%d end_ns=%llu anchor_ns=%llu gap_ms=%.3f cpu_ms=%.3f "
++        "present_ms=%.3f wait_ms=%.3f create_ms=%.3f decode_ms=%.3f update_ms=%.3f temp_ms=%.3f land_ms=%.3f "
++        "bg_create_ms=%.3f bg_decode_ms=%.3f bg_update_ms=%.3f bg_temp_ms=%.3f bg_land_ms=%.3f",
++        g_frames, (unsigned long long)now, (unsigned long long)anchor, (now-prev)/1e6, cpu_ms,
++        ms[0][CW_PRESENT], ms[0][CW_WAIT], ms[0][CW_CREATE], ms[0][CW_DECODE],
++        ms[0][CW_UPDATE], ms[0][CW_TEMP], ms[0][CW_LAND], ms[1][CW_CREATE],
++        ms[1][CW_DECODE], ms[1][CW_UPDATE], ms[1][CW_TEMP], ms[1][CW_LAND]);
++}
++#endif
+ static void load_key_script(void);
+ 
+ void platform_init(void) {
+@@ -270,6 +316,22 @@ void platform_present_hook(void) {
+     }
+ #endif
+     g_frames++;
++#if defined(__ANDROID__) && !defined(LB_NV_LOW_OVERHEAD)
++    if (g_log_level > 0) {
++        static uint64_t prev_ns;
++        struct timespec ts;
++        if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
++            uint64_t now = (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
++            if (prev_ns && now >= prev_ns + 80000000ULL)
++                LOG("frame-gap: frame=%d end_ns=%llu ms=%.3f", g_frames,
++                    (unsigned long long)now, (now - prev_ns) / 1e6);
++#ifdef GAME_NEW_VEGAS
++            cw_frame(now, prev_ns);
++#endif
++            prev_ns = now;
++        }
++    }
++#endif
+ #ifdef GAME_SKYRIM
+     /* bGamepadEnable (Controls menu toggle, not read from the INI at boot):
+      * always on, the phone's pad and touch overlay are XInput pads. */
 diff --git a/runtime/rt.h b/runtime/rt.h
 index df5d5bc..7d28701 100644
 --- a/runtime/rt.h

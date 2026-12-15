@@ -292,6 +292,7 @@ def main():
     dependencies = b"void f_6B7CB0(CPU *c) {"
     transition = b"void f_713E20(CPU *c) {"
     cleanup = b"void f_C3C930(CPU *c) {"
+    release_array = b"void f_C3D980(CPU *c) {"
     outdoor = b"void f_6D9480(CPU *c) {"
     outdoor_reference = b"void f_69AD00(CPU *c) {"
     outdoor_release = b"void f_401970(CPU *c) {"
@@ -302,12 +303,16 @@ def main():
     scene_lookup = b"void f_8B70D0(CPU *c) {"
     candidate_search = b"void f_9F31C0(CPU *c) {"
     queue_cleanup = b"void f_868850(CPU *c) {"
+    list_pop = b"void f_7B5390(CPU *c) {"
+    list_read = b"void f_A07580(CPU *c) {"
+    list_drain = b"void f_A04200(CPU *c) {"
     sources = []
     for source in args.generated_dir.glob("exe_[0-9][0-9].c"):
         original = source.read_bytes()
         if any(symbol in original for symbol in
                (media, dependencies, transition, cleanup, outdoor, outdoor_reference, outdoor_release, exterior_draw,
-                load_object, load_descriptor, scene_update, scene_lookup, candidate_search, queue_cleanup)):
+                load_object, load_descriptor, scene_update, scene_lookup, candidate_search, queue_cleanup, release_array,
+                list_pop, list_read, list_drain)):
             sources.append((source, original))
 
     patch_function(parser, sources, media, FAILURE + FALLTHROUGH, GUARDED + FALLTHROUGH, CLEANUP)
@@ -485,6 +490,81 @@ def main():
             b"}\n"
         )
         patch_function(parser, candidate_sources, candidate_search, before, after, b"L_" + continuation + b":\n")
+
+
+    # Check the actual second load, immediately before the refcount decrement.
+    # Follow the existing null branch without modifying the array or the global shim.
+    array_sources = [(p, p.read_bytes()) for p, orig in sources if release_array in orig]
+    patch_function(parser, array_sources, release_array, prelude, b'#include "rt.h"\n' + prelude,
+                   b"L_C3D9D6:\n")
+    array_sources = [(p, p.read_bytes()) for p, _ in array_sources]
+    call = b"    esp -= 4; M32(esp) = 0xC3D9E0u; SPILL(); f_44DD60(c); RELOAD();\n"
+    guard = b"""    if (ecx < 0x10000u || ecx > UINT32_MAX - 11u) {
+        static unsigned reports;
+        unsigned n = __atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED);
+        if (n < 16u || !(n & (n - 1u)))
+            LOG("array-release: site=C3D9D6 skipped=%08x owner=%08x base=%08x slot=%08x index=%u count=%u hit=%u",
+                ecx, M32(ebp-32u), M32(ebp-24u), edx, M32(ebp-4u), M32(ebp-28u), n+1u);
+        goto L_C3D9E0;
+    }
+"""
+    patch_function(parser, array_sources, release_array, call, guard + call, b"L_C3D9E0:\n")
+
+    # This list is drained under the guest critical section at 0x11F3330.
+    # Do not unlink one node and free another if the two head reads disagree.
+    def list_patch(symbol, old, new, label):
+        fresh = [(p, p.read_bytes()) for p, orig in sources if symbol in orig]
+        patch_function(parser, fresh, symbol, old, new, label)
+
+    list_patch(list_pop, prelude, b'#include "rt.h"\n' + prelude, b"L_7B5390:\n")
+    load = b"""    M32((uint32_t)(ebp + 0xFFFFFFF8u)) = (uint32_t)(ecx);
+    edx = (uint32_t)(M32((uint32_t)(ebp + 0xFFFFFFF4u)));
+    eax = (uint32_t)(TL32((uint32_t)(edx)));
+    ecx = (uint32_t)(M32((uint32_t)(ebp + 0xFFFFFFF4u)));
+"""
+    deref = b"    edx = (uint32_t)(TL32((uint32_t)(eax)));\n"
+    safe = b"""    if (ecx == 0x11F3318u && (!eax || eax != M32(ebp - 8u))) {
+        static unsigned reports;
+        if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+            LOG("list-pop 7B5390: first=%08x second=%08x ret=%08x", M32(ebp-8u), eax, M32(ebp+4u));
+        eax = 0;
+        esp = ebp;
+        ebp = M32(esp);
+        esp += 8; SPILL(); return;
+    }
+"""
+    list_patch(list_pop, load + deref, load + safe + deref, b"L_7B53CD:\n")
+
+    # Reuse the existing empty-list exit including its lock release and SEH restore.
+    # The count is stale only if BOTH ends are empty. Never drop a surviving tail.
+    list_patch(list_read, prelude, b'#include "rt.h"\n' + prelude, b"L_A07580:\n")
+    empty = b"L_A075C4:\n"
+    repair = b"""    if (!TL32(0x11F3318u)) {
+        uint32_t tail = TL32(0x11F331Cu), count = TL32(0x11F3320u);
+        if (count) {
+            static unsigned reports;
+            if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+                LOG("list-empty A07580: tail=%08x count=%u pop=%u", tail, count, M8(ebp+8u));
+            if (!tail && !TL32(0x11F3318u)) TS32(0x11F3320u, 0u);
+        }
+    }
+"""
+    # Do not add work to a normal empty lookup.
+    found = b"L_A075E4:\n"
+    list_patch(list_read, found, found + b"    if (!TL32(0x11F3318u)) goto nv_empty_A07580;\n", empty)
+    list_patch(list_read, empty, b"nv_empty_A07580:\n" + repair + empty,
+               b"L_A0767C:\n")
+    pop = b"    esp -= 4; M32(esp) = 0xA075F6u; SPILL(); f_7B5390(c); RELOAD();\n"
+    list_patch(list_read, pop, pop + b"    if (!eax && !TL32(0x11F3318u)) goto nv_empty_A07580;\n", empty)
+    peek = b"L_A07654:\n    eax = (uint32_t)(TL32((uint32_t)(0x11F3318u)));\n"
+    list_patch(list_read, peek, peek + b"    if (!eax) goto nv_empty_A07580;\n", empty)
+
+    # A missing head with a surviving tail must not spin in the count-driven loop.
+    drain = b"""    esp -= 4; M32(esp) = 0xA04293u; SPILL(); f_A07580(c); RELOAD();
+    esp = (uint32_t)(add32(esp, (uint32_t)0x4u, &f));
+"""
+    list_patch(list_drain, drain, drain + b"    if (!eax && !TL32(0x11F3318u)) goto L_A04373;\n",
+               b"L_A04373:\n")
 
 
 if __name__ == "__main__":

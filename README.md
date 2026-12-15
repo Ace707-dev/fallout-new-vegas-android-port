@@ -2,9 +2,9 @@
 
 An unofficial ARM64 Android port of the **Steam PC release 1.4.0.525**. It builds on Toby Tomkinson’s [Skyrim Android recompiler and runtime](https://github.com/ttom795/Skyrim_Android). You need your own copy of New Vegas, a matching unpacked executable and a Windows PC to build the APK.
 
-**Experimental · December 14, 2026**
+**Experimental · December 15, 2026**
 
-On a Pixel 7 with a Mali-G710, test builds reached character creation, loaded a manual save in Doc Mitchell’s house, autosaved on leaving for Goodsprings and ran outdoors. Crashes can still occur during play and area transitions. The latest build adds an Android file picker and a check for a null entry during cleanup. Both need further testing in a real playthrough.
+On a Pixel 7 with a Mali-G710, test builds reached character creation, loaded and saved games, and ran outdoors and in The Strip. Crashes can still occur during play and area transitions. Recent changes handle inconsistent cleanup lists and let Android schedule the main game thread across cores 4–7 on the Pixel 7. See [testing and known issues](#4-testing-and-known-issues) for measured performance and limitations.
 
 [Game files](#game-files-you-need) · [Build](#1-building-on-windows) · [Install](#2-installing-on-android) · [Saves and logs](#3-saves-and-logs) · [Testing](#4-testing-and-known-issues)
 
@@ -79,6 +79,16 @@ $jdk = 'C:\Program Files\Java\jdk-21'
 ```
 
 [Build-Native.ps1](tools/Build-Native.ps1) discovers functions, generates C under `.work/gen/`, applies the Steam-specific checks and links the native runtime. The first build is the slowest. The script caches module hashes and generated tables. Its default is `O1`, with `O0` and `O2` also available. The Pixel 7 tests used `O2` with ThinLTO off. Leave `-GeneratedJobs` at its default of 2 on memory-constrained machines.
+
+To reproduce the latest Pixel 7 build, add `-CpuMode HotFunctions` to the native build command above. CPU mode controls compilation independently of the phone's scheduling policy.
+
+| `-CpuMode` | Behavior |
+|---|---|
+| `Default` | Keeps periodic CPU profiling and frame gap logging. |
+| `LowOverhead` | Skips periodic profiling and frame gap logging while retaining crash reports. |
+| `HotFunctions` | Uses `LowOverhead` and [optimizes ten frequently sampled functions](tools/optimize-hot.py). The script verifies their input before editing the generated C. |
+
+Switching back to `Default` or `LowOverhead` removes the generated function optimizations on the next native build. Repackage the APK after rebuilding.
 
 [package.ps1](startup/package.ps1) produces the debug-signed **`.work/new-vegas-startup.apk`**. Keep `.work/apk-build/debug.keystore` private and backed up. Reuse the same signing key to update an existing installation.
 
@@ -176,6 +186,10 @@ For diagnostic runs, the runtime recognizes these empty files in the app’s pri
 | `singlecore.txt` | Requests one CPU core for guest threads. This can slow the game down. |
 | `allcores.txt` | Disables the default preference for faster cores. Leave `singlecore.txt` absent for this test. |
 | `noprof.txt` | Turns off the sampling profiler in the log. |
+| `adaptive.txt` | On Pixel 7, enable the experimental automatic switch between CPU pairs 4–5 and 6–7. |
+| `noadaptive.txt` | On Pixel 7, keep the original 6–7 affinity. Takes precedence over `adaptive.txt`. |
+
+On Pixel 7 (`panther`), Android schedules the main game thread on cores 4–7 by default. Look for `android-cpu: ready` in the log to verify the allowed cores. With `adaptive.txt`, the runtime checks frequency limits every five seconds and logs pair changes under `adaptive-cpu:`. Both modes respect Android's thermal controls. The single-core and all-core overrides take precedence.
 
 ## 4. Testing and known issues
 
@@ -185,7 +199,28 @@ For diagnostic runs, the runtime recognizes these empty files in the app’s pri
 | Performance | The test setup used 1280 × 720 and `d3d9.maxFrameRate = 30` in `dxvk.conf`. The overlay counts successful presentation calls. Actual display timing can differ. |
 | Audio | A crash entering a building led to separate reference counts for base and 3D buffers. The isolated test passed 800 two-thread races. Repeating that transition, radio and full voice playback still need verification. |
 | Cleanup | A later session hit a null queue entry. The new check skips that release while still removing the entry. An isolated ARM64 test passed. The cause of the null entry remains open. |
+| List handling | A crash in `f_7B5390` exposed a missing list head. New checks handle empty or changing heads and prevent a drain loop from spinning on a stale count. Ten isolated checks passed. The next 9-minute session had no crash and did not trigger the new guards. |
+| Other crashes | A separate guard skips invalid low addresses during array cleanup. Exit code `0xC0000417` now triggers a stack trace to help identify the invalid C runtime argument. The underlying causes remain open. |
 | Import | File checks and cancellation passed local tests. Folder and multiple-file selection passed a simulated provider test. A full first-time import and launch through the Android picker remain unverified. |
+
+### Pixel 7 scheduling results
+
+In The Strip after more than ten minutes of play, a 45.8-second SurfaceFlinger sample averaged **23.0 FPS** at a mean estimated surface temperature of **41.3 °C**. The 95th percentile frame interval was 50.0 ms and the longest was 66.7 ms. The main thread spent 52.4% of its recorded CPU time on cores 4–5 and 47.6% on 6–7.
+
+The runtime verified the 4–7 mask at startup. Android later reported 0–7 as allowed, although no execution time on 0–3 was recorded during that sample. The reason for the wider mask is still unknown. A separate test with automatic switching between pairs averaged 25.6 FPS over 9 minutes 18 seconds, including a cold start. The two averages cover different thermal conditions and cannot establish which mode is faster.
+
+### Optional diagnostics
+
+After a native build, run either [queue tracing](tools/queue-trace/instrument.py) or [cell timing](tools/cell-trace/instrument.py) on the generated sources. Use `-CpuMode Default` for cell timing so frame gap reports are enabled. For example, to collect both traces with the standard SDK path, run these commands before packaging.
+
+```powershell
+python -B tools/queue-trace/instrument.py .work/gen
+python -B tools/cell-trace/instrument.py .work/gen
+& "$env:LOCALAPPDATA\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build .work/build-android --target main --parallel 3
+.\startup\package.ps1 -Jdk $jdk
+```
+
+Look for `cell-time`, `area-time`, `cell-work` and `frame-gap` in `files/game/port/log.txt`. Timings can overlap across threads. Queue tracing records recent events and anomaly snapshots in `files/game/port/queue-trace.bin`. Use the [decoder](tools/queue-trace/decode.py) on a binary copy with `python -B tools/queue-trace/decode.py queue-trace.bin -o queue.csv`. Run each instrument command again with `--remove` before regenerating sources or switching build modes, then rebuild and repackage.
 
 ### Regression checks
 
