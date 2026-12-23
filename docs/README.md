@@ -1,5 +1,12 @@
 # New Vegas en Android · Investigación y pruebas
 
+## Continuar el desarrollo
+
+1. [Guía para agentes](../AGENTS.md) · [Estado actual](../PROJECT_STATUS.md) · [Plan de trabajo](../ROADMAP.md) · [Cambios](../CHANGELOG.md)
+2. [Arquitectura](ARCHITECTURE.md) · [Compilación](BUILD_FROM_SCRATCH.md) · [Recuperación de archivos privados](ARCHIVE.md)
+3. [Protocolo de medición](BENCHMARK_PROTOCOL.md) · [Datos de CPU26](PERFORMANCE.md) · [Diagnóstico de cierres](KNOWN_CRASHES.md)
+4. [Sustituciones ARM64](NATIVE_REPLACEMENTS.md) · [Renderizador](RENDERER_ROADMAP.md) · [Historia de las versiones](DEVELOPMENT_HISTORY.md)
+
 La candidata Alpha y las compilaciones experimentales se prueban por separado. [Alpha](../ALPHA.md) describe la instalación y las comprobaciones pendientes. [CPU29 A–E](../tools/cpu29.md) describe la prueba más reciente. Queda por medir su rendimiento sostenido en Camp McCarran.
 
 ## Por dónde empezar

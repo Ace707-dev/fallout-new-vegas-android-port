@@ -40,6 +40,8 @@ Desde el árbol original restaurado, ejecutar una compilación cada vez. El pilo
 
 Empaquetar con startup/package.ps1, los argumentos habituales de JDK, SDK, Source y KeyStore y los siguientes parámetros según la variante.
 
+Para conservar CPU29 instalada, añade `-Cpu26Side` a los argumentos de CPU26. Esto genera `.work/new-vegas-cpu26-side-toggle.apk` con el paquete independiente `local.fnv.cpu26`. En esta variante, «−» junto al teclado oculta los controles y «+» los recupera. Ambas aplicaciones comparten la preferencia en `port/save/touch.cfg` y los guardados. Ejecuta solo una a la vez.
+
 | Variante | Argumentos adicionales |
 |---|---|
 | CPU26 | -CacheExperiment -Phase5 -NativeBuild .work/alpha1/phase5-build |

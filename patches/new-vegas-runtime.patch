@@ -2934,7 +2934,7 @@ index b592409..0cb80f6 100644
      pthread_mutex_unlock(&g_ini_lock);
      RET(r, 6);
 diff --git a/runtime/touch.cpp b/runtime/touch.cpp
-index 1267073..be39171 100644
+index 1267073..60d45f6 100644
 --- a/runtime/touch.cpp
 +++ b/runtime/touch.cpp
 @@ -1,5 +1,4 @@
@@ -2963,7 +2963,7 @@ index 1267073..be39171 100644
  const Button k_buttons[] = {
      {"A", 0x1000, 1, 1, -0.20f, -0.14f, 0.075f, 0xFF40C040},
      {"B", 0x2000, 1, 1, -0.08f, -0.27f, 0.075f, 0xFFE04040},
-@@ -30,6 +33,16 @@ const Button k_buttons[] = {
+@@ -30,20 +33,42 @@ const Button k_buttons[] = {
      {"RB", 0x0200, 1, 0, -0.12f, 0.30f, 0.06f, 0xFFB0B0B0},
      {"Back", 0x0020, 0, 0, 0.36f, 0.07f, 0.045f, 0xFFD0D0D0},
      {"Start", 0x0010, 1, 0, -0.36f, 0.07f, 0.045f, 0xFFFFFFFF},
@@ -2980,8 +2980,14 @@ index 1267073..be39171 100644
  };
  const int NB = sizeof k_buttons / sizeof k_buttons[0];
  const float STICK_X = 0.24f, STICK_Y = -0.26f, STICK_R = 0.17f; // from bottom-left
-@@ -38,12 +51,21 @@ const float STICK_X = 0.24f, STICK_Y = -0.26f, STICK_R = 0.17f; // from bottom-l
+-// Keyboard button, top-left: shows or hides the phone's keyboard. It stays
+-// on screen when the touch controls are switched off.
++// Keyboard button, top-left: shows or hides the phone's keyboard. In New Vegas
++// it hides with the rest of the virtual pad.
  const Button k_kbd = {"Keyboard", 0, 0, 0, 0.08f, 0.07f, 0.045f, 0xFFE0E0E0};
++#ifdef GAME_NEW_VEGAS
++const Button k_toggle = {"Touch", 0, 0, 0, 0.22f, 0.07f, 0.045f, 0xFFE0E0E0};
++#endif
  const int KBD = 100;          // Finger::button value for the keyboard button
  
 -struct Finger { SDL_FingerID id; int button; bool stick; float x, y; bool used; };
@@ -3004,7 +3010,7 @@ index 1267073..be39171 100644
  float g_aspect = 16.f / 9.f;  // width / height of the screen
  
  // The game's VSync option byte, which the menu toggles and the settings save.
-@@ -56,16 +78,23 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES =
+@@ -56,16 +81,23 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES =
  bool available() {
      if (!g_decided) {
          g_decided = true;
@@ -3030,7 +3036,7 @@ index 1267073..be39171 100644
  bool enabled() {
      if (!available()) return false;
      // The game loads and resets its own VSync value; ours always wins, and only
-@@ -75,13 +104,7 @@ bool enabled() {
+@@ -75,13 +107,7 @@ bool enabled() {
      M32(G_ASPECT_MENU) = ASPECT_FROM_RES;
  #endif
      bool on = g_touch_on;
@@ -3045,7 +3051,7 @@ index 1267073..be39171 100644
      g_was_on = on;
      return on;
  }
-@@ -92,9 +115,17 @@ void button_pos(const Button &b, float *x, float *y) {
+@@ -92,9 +118,17 @@ void button_pos(const Button &b, float *x, float *y) {
      *y = b.ay + b.dy;
  }
  
@@ -3064,7 +3070,7 @@ index 1267073..be39171 100644
  }
  
  int hit_button(float x, float y) {
-@@ -107,30 +138,50 @@ int hit_button(float x, float y) {
+@@ -107,30 +141,50 @@ int hit_button(float x, float y) {
      return -1;
  }
  
@@ -3126,7 +3132,16 @@ index 1267073..be39171 100644
  }
  } // namespace
  
-@@ -145,6 +196,13 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
+@@ -138,6 +192,8 @@ extern "C" int hud_screen_crosshair(void);
+ extern "C" void bridge_view_rect(float *x0, float *y0, float *x1, float *y1);
+ extern "C" int platform_text_input(int toggle);
+ 
++static void save_cfg();
++
+ extern "C" void touch_handle_event(const SDL_Event *e) {
+     if (!available()) return;
+     bool on = enabled();
+@@ -145,6 +201,13 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
      SDL_FingerID id;
      bool down = false, up = false;
      switch (e->type) {
@@ -3140,7 +3155,29 @@ index 1267073..be39171 100644
      case SDL_FINGERDOWN: down = true; /* fallthrough */
      case SDL_FINGERMOTION:
          x = e->tfinger.x; y = e->tfinger.y; id = e->tfinger.fingerId; break;
-@@ -186,13 +244,23 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
+@@ -175,6 +238,21 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
+     Finger *f = nullptr;
+     for (auto &g : g_fingers) if (g.used && g.id == id) f = &g;
+     if (down && !f) {
++#ifdef GAME_NEW_VEGAS
++        // Only fresh taps toggle. Ignore motion and lift from released fingers.
++        float tx, ty;
++        button_pos(k_toggle, &tx, &ty);
++        float dxToggle = (x - tx) * g_aspect, dyToggle = y - ty;
++        float radius = k_toggle.r * 1.4f;
++        if (dxToggle * dxToggle + dyToggle * dyToggle < radius * radius) {
++            if (on && platform_text_input(-1)) platform_text_input(1);
++            g_touch_on = !on;
++            enabled(); // release virtual buttons, triggers and sticks immediately
++            save_cfg();
++            return;
++        }
++        if (!on) return;
++#endif
+         float kx, ky;
+         button_pos(k_kbd, &kx, &ky);
+         float dx = (x - kx) * g_aspect, dy = y - ky, r = k_kbd.r * 1.4f;
+@@ -186,13 +264,23 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
          f->id = id;
          if (kbd) {
              f->button = KBD;
@@ -3167,7 +3204,7 @@ index 1267073..be39171 100644
      }
      if (!f) return;
      f->x = x;
-@@ -236,10 +304,140 @@ void quad(Vtx *v, float cx, float cy, float rx, float ry, float w, float h, uint
+@@ -236,10 +324,140 @@ void quad(Vtx *v, float cx, float cy, float rx, float ry, float w, float h, uint
      v[3] = q[2]; v[4] = q[1]; v[5] = q[3];
  }
  void quad(Vtx *v, float cx, float cy, float r, float w, float h, uint32_t color) { quad(v, cx, cy, r, r, w, h, color); }
@@ -3308,20 +3345,32 @@ index 1267073..be39171 100644
      bool on = enabled();
      IDirect3DSurface9 *bb = nullptr, *old = nullptr;
      if (FAILED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb))) return;
-@@ -290,10 +488,10 @@ void touch_draw(IDirect3DDevice9 *d) {
+@@ -290,10 +508,22 @@ void touch_draw(IDirect3DDevice9 *d) {
      d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
      d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
  
 -    Vtx v[6 * (NB + 2 + 11)];
-+    Vtx v[6 * (NB + 2 * STICK_COUNT + 11)];
++    // Keyboard (10), crosshair (1), toggle disc and two strokes (3).
++    Vtx v[6 * (NB + 2 * STICK_COUNT + 14)];
      int n = 0;
++    bool keyboard = available();
++#ifdef GAME_NEW_VEGAS
++    if (available()) {
++        float tx, ty, r = k_toggle.r;
++        button_pos(k_toggle, &tx, &ty);
++        quad(v + 6 * n++, tx, ty, r, w, h, on ? 0xA0E0E0E0 : 0x80E0E0E0);
++        quad(v + 6 * n++, tx, ty, r * 0.58f, r * 0.12f, w, h, 0xEF202020);
++        if (!on) quad(v + 6 * n++, tx, ty, r * 0.12f, r * 0.58f, w, h, 0xEF202020);
++    }
++    keyboard = on;
++#endif
      // keyboard button: a disc with two rows of keys and a space bar
 -    {
-+    if (available()) {
++    if (keyboard) {
          float kx, ky, r = k_kbd.r;
          button_pos(k_kbd, &kx, &ky);
          uint32_t a = platform_text_input(-1) ? 0xF0 : 0x90;
-@@ -306,21 +504,23 @@ void touch_draw(IDirect3DDevice9 *d) {
+@@ -306,21 +536,23 @@ void touch_draw(IDirect3DDevice9 *d) {
      }
      // the HUD (crosshair included) is on the second screen: a dot instead
      if (hud_screen_crosshair()) quad(v + 6 * n++, 0.5f, 0.5f, 0.007f, w, h, 0xD0FFFFFF);
@@ -3352,7 +3401,7 @@ index 1267073..be39171 100644
      d->EndScene();
      d->SetRenderTarget(0, old);
      if (old) old->Release();
-@@ -723,16 +923,15 @@ extern "C" void touch_setup_guest(void) {
+@@ -723,16 +955,15 @@ extern "C" void touch_setup_guest(void) {
      load_cfg_marvel();
      return;
  #endif
@@ -3372,7 +3421,7 @@ index 1267073..be39171 100644
      if (!available()) return;
      if (FILE *f = fopen(cfg_path().c_str(), "r")) {
          int t = 1, n = 0, k = 0;
-@@ -765,4 +964,5 @@ extern "C" void touch_setup_guest(void) {
+@@ -765,4 +996,5 @@ extern "C" void touch_setup_guest(void) {
          if (M32(q) == 1 && !strcmp((const char *)MEM + M32(q + 4), "Quit to Windows")) M32(q + 4) = quit;
      }
      LOG("touch: relabelled %d menu tables", n);

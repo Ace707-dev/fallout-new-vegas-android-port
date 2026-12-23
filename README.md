@@ -1,5 +1,7 @@
 # Fallout: New Vegas (PC, 2010) for Android
 
+**Resuming development?** Start with [AGENTS.md](AGENTS.md) in Spanish, [current builds and pending tests](PROJECT_STATUS.md), [the roadmap](ROADMAP.md) and [recent changes](CHANGELOG.md). The [experimental build guide](docs/BUILD_FROM_SCRATCH.md) covers the separate CPU26 package and CPU29.
+
 An unofficial ARM64 Android port of the **Steam PC release 1.4.0.525**. It builds on Toby Tomkinson’s [Skyrim Android recompiler and runtime](https://github.com/ttom795/Skyrim_Android). You need your own copy of New Vegas, a matching unpacked executable and a Windows PC to build the APK.
 
 **Experimental · CPU29 A–E**
@@ -25,7 +27,7 @@ This is a local test candidate. Gameplay acceptance is pending. The tree contain
 - **Static recompilation.** The build translates the x86 executable and four DLLs into C, then compiles them for ARM64 using the Android NDK.
 - **Graphics.** A patched DXVK Native 1.9.2b translates Direct3D 9 to Vulkan 1.1. The New Vegas patch handles GPUs without shader clip distances, including the tested Pixel 7.
 - **Launcher.** Import a folder or individual files, review missing files and configure resolution, antialiasing, texture filtering, shadows, water reflections and draw distances. The interface is in Spanish.
-- **Controls and audio.** The touch overlay has two virtual sticks and gamepad buttons. SDL2 mixes DirectSound effects in stereo. The DirectShow compatibility layer uses Android’s media player for music.
+- **Controls and audio.** The touch overlay has two virtual sticks and gamepad buttons. Tap **−** beside the keyboard in the top left to hide the touch controls. Tap **+** in the same spot to bring them back. The game remembers your choice in `port/save/touch.cfg`. SDL2 mixes DirectSound effects in stereo. The DirectShow compatibility layer uses Android’s media player for music.
 
 ## Game files you need
 

@@ -689,3 +689,7 @@ Siguiente medición propuesta: coste propio y distribución de iteraciones de Me
 ## Fase 3.2 · CPU29 A–E
 Instalada en Pixel 7 como local.fnv.runtime 0.1.0-alpha.4-cpu29-ae. Firma v3, alineación 16 KiB y SHA256 instalado 4D2F5327D68BDA5A397BC5A72F6D11BDA2F17FFB0A5C0A6C48A188E6155CF59C verificados. Los 10 .fos coinciden (fase31/pre29.txt y post29.txt).
 A control CPU28 sin PGO con contadores, B vectores, C unión de esferas, D búsqueda NEON, E recorrido de hijos. Acumulativos y manuales. Pruebas aisladas aprobadas, falta Camp McCarran. Consultar ../fallout-new-vegas-android-port/tools/cpu29.md y usar tools/report29.py con port/cpu29.tsv. Verificar mismatch y off antes de valorar rendimiento.
+
+## Actualización posterior · CPU26 y CPU29 con controles ocultables
+
+Las huellas anteriores corresponden a compilaciones históricas. Consultar [paquetes y huellas actualizadas](../../PROJECT_STATUS.md). CPU26 independiente usa local.fnv.cpu26 con W0 seleccionado en la última comprobación. CPU29 conserva local.fnv.runtime. Ambas permiten ocultar y restaurar el mando. Siguiente paso propuesto en el [protocolo de McCarran](../BENCHMARK_PROTOCOL.md). No hay comparación completa de CPU29 A–E.

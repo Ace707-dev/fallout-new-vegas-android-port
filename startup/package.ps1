@@ -8,6 +8,7 @@ param(
     [switch]$Phase3,
     [switch]$Phase4,
     [switch]$Phase5,
+    [switch]$Cpu26Side,
     [switch]$Train27,
     [string]$KeyStore,
     [string]$KeyAlias = 'fnv',
@@ -40,6 +41,9 @@ $javaSources = @(Get-ChildItem -LiteralPath (Join-Path $repo 'android\app\src\ma
 $javaSources += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.java' | ForEach-Object FullName)
 if ($CacheExperiment -and $Release) { throw 'Use a development APK for the cache experiment.' }
 if ($Phase5) { $Phase4 = $true }
+if ($Cpu26Side -and (!$Phase5 -or $Train27 -or (Split-Path -Leaf $build) -ne 'phase5-build')) {
+    throw 'Use -Cpu26Side only with -CacheExperiment -Phase5 -NativeBuild .work/alpha1/phase5-build.'
+}
 $wFlag = if ($Phase5) { 'true' } else { 'false' }
 if ($Phase4) { $Phase3 = $true }
 $cullFlag = if ($Phase4) { 'true' } else { 'false' }
@@ -95,6 +99,10 @@ if ($Phase4) {
 if ($Phase5) {
     $xml = $xml.Replace('New Vegas CPU T-V','New Vegas CPU T-W').Replace('-cpu22','-cpu26')
     $apk = Join-Path $task 'new-vegas-cpu26-phase5.apk'
+    if ($Cpu26Side) {
+        $xml = $xml.Replace('package="local.fnv.runtime"', 'package="local.fnv.cpu26"').Replace('New Vegas CPU T-W', 'New Vegas CPU26')
+        $apk = Join-Path $task 'new-vegas-cpu26-side-toggle.apk'
+    }
 }
 if ($Train27) {
     if (!$Phase5 -or !(Select-String -InputObject $NativeBuild -Pattern 'pgo-train[\\/]?$' -Quiet)) { throw 'Use -Phase5 with pgo-train' }
