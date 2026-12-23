@@ -7,7 +7,7 @@ param(
     [string]$Optimization = 'O1',
     [ValidateRange(1, 16)]
     [int]$GeneratedJobs = 2,
-    [ValidateSet('Default','LowOverhead','HotFunctions')]
+    [ValidateSet('Default','LowOverhead','HotFunctions','MainProfile')]
     [string]$CpuMode = 'Default'
 )
 
@@ -63,15 +63,16 @@ Invoke-Checked $python @('-B', (Join-Path $PSScriptRoot 'guard-runtime.py'),
     $modules[0].Path, $generated)
 
 $hotArgs = @('-B', (Join-Path $PSScriptRoot 'optimize-hot.py'), $generated)
-if ($CpuMode -ne 'HotFunctions') { $hotArgs += '--remove' }
+if ($CpuMode -notin 'HotFunctions','MainProfile') { $hotArgs += '--remove' }
 Invoke-Checked $python $hotArgs
 $lowOverhead = if ($CpuMode -eq 'Default') { 'OFF' } else { 'ON' }
+$mainProfile = if ($CpuMode -eq 'MainProfile') { 'ON' } else { 'OFF' }
 
 Invoke-Checked $cmake @(
     '-S', (Join-Path $repo 'android\app\jni'), '-B', $build, '-G', 'Ninja',
     "-DCMAKE_MAKE_PROGRAM=$ninja", "-DCMAKE_TOOLCHAIN_FILE=$ndk\build\cmake\android.toolchain.cmake",
     '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-28', '-DANDROID_STL=c++_shared',
     '-DCMAKE_BUILD_TYPE=Release', "-DLB_NEW_VEGAS_GEN_DIR=$generated", "-DLB_GEN_OPT=-$Optimization", "-DLB_GEN_JOBS=$GeneratedJobs",
-    "-DLB_NV_LOW_OVERHEAD=$lowOverhead"
+    "-DLB_NV_LOW_OVERHEAD=$lowOverhead", "-DLB_NV_MAIN_PROFILE=$mainProfile"
 )
 Invoke-Checked $cmake @('--build', $build, '--target', 'main', '--parallel', [string]($GeneratedJobs + 1))

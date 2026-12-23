@@ -1,0 +1,255 @@
+addr,source,line,symbol,pdb,confidence,origin,size,manifest
+5071520,src/staging/blk_004c0000_od.cpp,1404,??1FUN_004d62a0_Class@@QAE@XZ,,,,145,1
+5226864,src/fallout_shared/bgsmovablestatic.cpp,114,?DestroyIfFlagged@Unk004fc170@@QAEPAXI@Z,,,,44,1
+5279168,src/fallout_shared/tesflora.cpp,84,?FUN_00508dc0@FUN_00508dc0_shell@@QAEPAXI@Z,,,,44,1
+8420672,src/fallout/magic/bhktelekinesislistener.cpp,164,?ForwardCall_00807d40@FUN_00807d40_shell@@QAEXXZ,,,GUESS 0x00807d40 (confidence: low),19,1
+9946224,src/fallout/ai/combat/combatactions.cpp,653,??1CombatActionMove@@QAE@XZ,,,,19,1
+10461008,src/staging/blk_009e0000_o2.cpp,654,?Runtime_EvaluateValue_009f9f50@@YIHH@Z,,,GUESS 0x009f9f50 (confidence: low),19,1
+10461680,src/staging/blk_009e0000_o2.cpp,1313,??1FUN_009fa1f0_cls@@QAE@XZ,,,,106,1
+10462032,src/staging/blk_009e0000_o2.cpp,6392,?DispatchCall@TargetOwner@@QAEIPAPAX@Z,,,,44,1
+10473632,src/staging/blk_009e0000_o2.cpp,4687,?Object_CopyData@@YGJPB_WPAPA_W@Z,,,GUESS 0x009fd0a0 (confidence: medium),77,1
+10473728,src/staging/blk_009e0000_o2.cpp,227,?DeleteList@FUN_009fd100_t@@QAEXXZ,,,,28,1
+10477008,src/staging/blk_009e0000_o2.cpp,274,?FUN_009fddd0@FUN_009fddd0_class@@QAEPAU1@H@Z,,,,30,1
+10477520,src/staging/blk_009e0000_o2.cpp,5364,?Runtime_ForwardCall_009fdfd0@@YAXXZ,,,GUESS 0x009fdfd0 (confidence: low),5,1
+10533616,src/bsmenu/tile.cpp,1615,?ForwardCall_00a0baf0@FUN_00a0baf0_class@@QAEXXZ,,,GUESS 0x00a0baf0 (confidence: low),16,1
+10536864,src/staging/blk_00a00000_od.cpp,758,?ClearList@FUN_00a0c7a0_shell@@QAEXXZ,,,,21,1
+10539920,src/bsmenu/tile_ob1_variant.cpp,159,?ReleaseStorage_00a0d390@S00a0d390@@QAEXXZ,"NiTStringTemplateMap<NiTPointerMap<char const *,int>,int>::IsKeysEqual",low,GUESS 0x00a0d390 (confidence: low),45,1
+10539968,src/bsmenu/tile_ob1_variant.cpp,3141,??1FUN_00a0d3c0@@UAE@XZ,"NiTStringTemplateMap<NiTPointerMap<char const *,int>,int>::SetValue",low,,118,1
+10540944,src/staging/blk_00a00000_od.cpp,823,?UpdateState_00a0d790@FUN_00a0d790_class@@QAEXXZ,,,GUESS 0x00a0d790 (confidence: low),45,1
+10541408,src/staging/blk_00a00000_od.cpp,468,?ReleaseStorage_00a0d960@FUN_00a0d960_class@@QAEXXZ,,,GUESS 0x00a0d960 (confidence: medium),45,1
+10598768,src/bsmenu/font.cpp,463,?ClearString@FUN_00a1b970_t@@QAEXXZ,NiTPointerList<FontManager::TextPage *>::NiTPointerList<FontManager::TextPage *>,low,,28,1
+10599456,src/staging/blk_00a00000_od_ob1_variant.cpp,631,?ProcessState_00a1bc20@S00a1bc20_Obj@@QAEXXZ,,,GUESS 0x00a1bc20 (confidence: low),77,1
+10609056,src/staging/blk_00a00000_od.cpp,69,?ReleaseStorage_00a1e1a0@FUN_00a1e1a0_class@@QAEXXZ,,,GUESS 0x00a1e1a0 (confidence: medium),43,1
+10610816,src/staging/blk_00a00000_od.cpp,680,?SetVirtualTable_00a1e880@FUN_00a1e880_class@@QAEXXZ,"NiTMapBase<NiTPointerAllocator<unsigned int>,char const *,XMLStorage *>::~NiTMapBase<NiTPointerAllocator<unsigned int>,char const *,XMLStorage *>",low,GUESS 0x00a1e880 (confidence: low),45,1
+10611184,src/staging/blk_00a00000_od_ob1_variant.cpp,759,??1FUN_00a1e9f0@@UAE@XZ,,,,118,1
+10611648,src/staging/blk_00a00000_od.cpp,868,??1FUN_00a1ebc0@@UAE@XZ,"NiTMapBase<NiTPointerAllocator<unsigned int>,char const *,Tile::BuildStorage *>::~NiTMapBase<NiTPointerAllocator<unsigned int>,char const *,Tile::BuildStorage *>",low,,45,1
+10612064,src/staging/blk_00a00000_od_ob1_variant.cpp,880,??1FUN_00a1ed60@fnv_00a1ed60@@UAE@XZ,,,,118,1
+10626624,src/staging/blk_00a20000_od.cpp,383,?ProcessState_00a22640@FUN_00a22640_Class@@QAEXXZ,,,GUESS 0x00a22640 (confidence: low),28,1
+10641952,src/staging/blk_00a20000_od.cpp,608,?ProcessAndReturnValue_00a26220@FUN_00a26220_Class@@QAEIXZ,,,GUESS 0x00a26220 (confidence: low),21,1
+10709968,src/gamebryo2.2/corelibs/nianimation/niblendinterpolator.cpp,50,?UpdatePriorityData@NiBlendInterpolator@@QAEXXZ,,,,481,1
+10756544,src/gamebryo2.2/corelibs/nianimation/niactormanager.cpp,5,?NiActorManager__SDMInit@ActorManagerPacket@@SAXXZ,NiActorManager::_SDMInit,high,XBOX_RETAIL_PDB 0x00a421c0,103,1
+10768272,src/staging/blk_00a40000_o2.cpp,651,??0FUN_00a44f90_class@@QAE@XZ,NiVisController::`scalar deleting destructor',low,,84,1
+10803744,src/gamebryo2.2/corelibs/nianimation/niflipcontroller.cpp,312,??0NiKeyframeManager@@QAE@XZ,,,,82,1
+10830304,src/staging/blk_00a40000_o2.cpp,3727,?_NiFree_00aa10f0_Thunk@ArrayBuffer@@QAEXXZ,,,GUESS 0x00a541e0 (confidence: medium),10,1
+10830832,src/gamebryo2.2/corelibs/nianimation/nibonelodcontroller.cpp,52,?ReleaseStorage_00a543f0@FUN_00a543f0_shell@@QAEXXZ,,,GUESS 0x00a543f0 (confidence: low),17,1
+10841584,src/gamebryo2.2/corelibs/nianimation/nigeommorpherupdatetask.cpp,275,?ResetRegistry@@YAXXZ,,,,109,1
+10859456,src/staging/blk_00a40000_o2.cpp,5264,?NiGlobalStringTable_FreeStrings@SingletonTarget@@QAEXXZ,,,COMMUNITY 0x00a5b3c0,149,1
+10860128,src/staging/blk_00a40000_o2.cpp,1790,?NiGlobalStringTable__SDMShutdown@A5B660StringTable@@SAXXZ,NiGlobalStringTable::_SDMShutdown,high,XBOX_RETAIL_PDB 0x00a5b660,41,1
+10864480,src/gamebryo2.2/corelibs/nimain/niobjectnet.cpp,299,?Object_UpdateFields_00a5c760@@YIXPAPAX@Z,,,GUESS 0x00a5c760 (confidence: low),17,1
+10964384,src/staging/blk_00a60000_od.cpp,21,?NiProcessorSpecificCode_OptimizeMainEngineForProcessor@@YAXXZ,NiFrustumPlanes::Set,low,COMMUNITY 0x00a74da0,101,1
+10970752,src/gamebryo2.2/corelibs/nimain/niimageconverter.cpp,138,??1FUN_00a76680@fnv_00a76680@@UAE@XZ,,,,67,1
+11008032,src/staging/blk_00a60000_o2.cpp,298,?UpdateFields_00a7f820@FUN_00a7f820_Class@@QAEXXZ,,,GUESS 0x00a7f820 (confidence: low),17,1
+11052528,src/staging/blk_00a80000_o2.cpp,128,?UpdateState_00a8a5f0@FUN_00a8a5f0_class@@QAEPAXXZ,NiMainSDM::NiMainSDM,low,GUESS 0x00a8a5f0 (confidence: low),42,1
+11053456,src/gamebryo2.2/corelibs/nimain/nitribasedgeomdata.cpp,124,??1NiTriBasedGeomData@@UAE@XZ,NiTriBasedGeomData::~NiTriBasedGeomData,high,,11,1
+11078224,src/gamebryo2.2/corelibs/nimain/nicullingproperty.cpp,226,??0FUN_00a90a50@@QAE@XZ,,,,83,1
+11100080,src/gamebryo2.2/corelibs/nimain/niscreenloddata.cpp,228,?MergeBoundsFromSource@LodPart_cls@@QAEXPAUScreenSrc_cls@@@Z,,,,122,1
+11114832,src/gamebryo2.2/corelibs/nimain/niintegersextradata_o2_variant.cpp,24,?SetVtableAndProcessState_00a99950@NiIntegersExtraData@@QAEXXZ,,,GUESS 0x00a99950 (confidence: low),36,1
+11115632,src/gamebryo2.2/corelibs/nimain/niintegerextradata.cpp,39,?DestroyIntegerExtraData@@YIXPAVNiIntegerExtraData@@@Z,,,,11,1
+11116336,src/bsshader/bsfogproperty.cpp,127,?BSFogProperty_DestroyFogProperty_Thunk@@YAXXZ,,,GUESS 0x00a99f30 (confidence: medium),5,1
+11123120,src/staging/blk_00a80000_o2.cpp,1975,?NiShaderConstantMapEntry_SDMInit_NiShaderConstantMapEntry_InitializeObjectTable@@YAXXZ,,,COMMUNITY 0x00a9b9b0,201,1
+11151120,src/staging/blk_00aa0000_o2.cpp,730,?SuspendThreadHandle@FUN_00aa2710_cls@@QAEIXZ,,,,36,1
+11151392,src/staging/blk_00aa0000_o2.cpp,1080,?BuildFullPath@FileNameComponents@fnv_00aa2820@@QAE_NPADI@Z,,,,423,1
+11160288,src/staging/blk_00aa0000_od.cpp,813,?ResetAndFree@FUN_00aa4ae0_Class@@QAEXXZ,,,,54,1
+11173552,src/staging/blk_00aa0000_od_ob1_variant.cpp,19437,?OEI_IO_initialize@@YAXXZ,OEI::IO::initialize,high,COMMUNITY 0x00aa7eb0,793,1
+11176448,src/staging/blk_00aa0000_od.cpp,193,?UpdateFields_00aa8a00@FUN_00aa8a00_cls@@QAEXXZ,,,GUESS 0x00aa8a00 (confidence: low),20,1
+11176480,src/staging/blk_00aa0000_od.cpp,207,?UpdateFields_00aa8a20@FUN_00aa8a20_class@@QAEXXZ,,,GUESS 0x00aa8a20 (confidence: low),20,1
+11248032,src/staging/blk_00aa0000_od_ob1_variant.cpp,9799,??1FUN_00aba1a0@@QAE@XZ,,,,113,1
+11296464,src/staging/blk_00ac0000_od.cpp,40,?CloseFile@FUN_00ac5ed0_This@@QAEXXZ,file_ptr::~file_ptr,low,,33,1
+11312080,src/staging/blk_00ac0000_od_ob1_variant.cpp,33795,??1FUN_00ac9bd0@fnv_00ac9bd0@@QAE@XZ,,,,96,1
+11312240,src/staging/blk_00ac0000_od.cpp,1751,?InitSub@SpawnedObject@@QAEXXZ,"std::basic_ios<char,std::char_traits<char> >::setstate",low,,63,1
+11312304,src/staging/blk_00ac0000_od.cpp,1805,?InitSub58@FUN_00ac9cb0_cls@@QAEXXZ,,,,63,1
+11312368,src/staging/blk_00ac0000_od_ob1_variant.cpp,18628,??1FUN_00ac9cf0@@QAE@XZ,,,,97,1
+11312480,src/staging/blk_00ac0000_od_ob1_variant.cpp,18684,?ProcessState_00ac9d60@S_00ac9d60_class@@QAEXXZ,,,GUESS 0x00ac9d60 (confidence: low),63,1
+11315072,src/staging/blk_00ac0000_od.cpp,5023,?ProcessState_00aca780@FUN_00aca780_class@@QAEXXZ,,,GUESS 0x00aca780 (confidence: low),21,1
+11318768,src/staging/blk_00ac0000_od.cpp,3805,?SetVtableAndProcessState_00acb5f0@FUN_00acb5f0_cls@fnv_00acb5f0@@QAEXXZ,,,GUESS 0x00acb5f0 (confidence: low),31,1
+11323760,src/staging/blk_00ac0000_od_ob1_variant.cpp,21754,?UpdateState_00acc970@C970@@QAEXXZ,,,GUESS 0x00acc970 (confidence: low),123,1
+11329168,src/staging/blk_00ac0000_od.cpp,2419,?SetVtableAndProcessState_00acde90@FUN_00acde90_class@@QAEXXZ,,,GUESS 0x00acde90 (confidence: low),31,1
+11338480,src/staging/blk_00ac0000_od_ob1_variant.cpp,23511,??1FUN_00ad02f0@fnv_00ad02f0@@QAE@XZ,,,,99,1
+11354528,src/staging/blk_00ac0000_od.cpp,170,?UpdateFields_00ad41a0@FUN_00ad41a0_cls@@QAEXXZ,,,GUESS 0x00ad41a0 (confidence: low),29,1
+11439152,src/staging/blk_00ae0000_od.cpp,689,?SetVtableAndProcessState_00ae8c30@S00a0d390@@QAEXXZ,"NiTPointerListBase<NiTPointerAllocator<unsigned int>,FontManager::TextPage *>::Get",low,GUESS 0x00ae8c30 (confidence: low),45,1
+11439200,src/staging/blk_00ae0000_od_ob1_variant.cpp,3884,??1FUN_00ae8c60@@QAE@XZ,"NiTPointerListBase<NiTPointerAllocator<unsigned int>,FontManager::TextPage *>::GetNext",low,,118,1
+11439328,src/staging/blk_00ae0000_od.cpp,3977,??1FUN_00ae8ce0@@UAE@XZ,,,,45,1
+11439376,src/staging/blk_00ae0000_od_ob1_variant.cpp,3940,??1FUN_00ae8d10@@UAE@XZ,,,,118,1
+11439504,src/staging/blk_00ae0000_od.cpp,3994,??1FUN_00ae8d90@@QAE@XZ,,,,45,1
+11439728,src/staging/blk_00ae0000_od_ob1_variant.cpp,3250,?SetVtableAndProcessState_00ae8e70@FUN_00ae8e70_cls@@QAEXXZ,,,GUESS 0x00ae8e70 (confidence: low),118,1
+11446960,src/staging/blk_00ae0000_od.cpp,110,?SetVtableAndProcessState_00aeaab0@FUN_00aeaab0_Class@@QAEXXZ,,,GUESS 0x00aeaab0 (confidence: low),30,1
+11544992,src/staging/blk_00b00000_od.cpp,90,?SetVirtualTable_00b029a0@FUN_00b029a0_class@@QAEXXZ,,,GUESS 0x00b029a0 (confidence: low),20,1
+11555024,src/speedtree/speedtreert.cpp,454,??1FUN_00b050d0_class@@QAE@XZ,,,,86,1
+11559392,src/speedtree/speedtreert_ob1_variant.cpp,2939,??1FUN_00b061e0@@QAE@XZ,,,,122,1
+11575152,src/speedtree/speedtreert.cpp,1007,?ProcessState_00b09f70@FUN_00b09f70_Class@@QAEXXZ,CIdvFilename::~CIdvFilename,medium,GUESS 0x00b09f70 (confidence: low),25,1
+11592096,src/staging/blk_00b00000_od_ob1_variant.cpp,593,??1FUN_00b0e1a0@@QAE@XZ,,,,91,1
+11620768,src/speedtree/branch_ob1_variant.cpp,488,?UpdateFields_00b151a0@FUN_00b151a0_class@@QAEXXZ,D3DXShader::CAssembler::NonNull,low,GUESS 0x00b151a0 (confidence: low),97,1
+11620880,src/speedtree/branch_ob1_variant.cpp,2155,??1FUN_00b15210@@QAE@XZ,,,,97,1
+11635184,src/speedtree/frondengine_ob1_variant.cpp,28534,??1FUN_00b189f0@@QAE@XZ,,,,97,1
+11655824,src/speedtree/frondengine_ob1_variant.cpp,4055,??1FUN_00b1da90@@QAE@XZ,"std::vector<SFrondGuide,std::allocator<SFrondGuide> >::begin",low,,97,1
+11656976,src/speedtree/frondengine_ob1_variant.cpp,4077,?UpdateState_00b1df10@FUN_00b1df10_obj@@QAEXXZ,"std::vector<std::vector<SFrondGuide,std::allocator<SFrondGuide> >,std::allocator<std::vector<SFrondGuide,std::allocator<SFrondGuide> > > >::vector<std::vector<SFrondGuide,std::allocator<SFrondGuide> >,std::allocator<std::vector<SFrondGuide,std::allocator<SFrondGuide> > > >",low,GUESS 0x00b1df10 (confidence: low),97,1
+11657584,src/speedtree/frondengine_ob1_variant.cpp,5121,?UpdateState_00b1e170@S00b1e170_cls@@QAEXXZ,,,GUESS 0x00b1e170 (confidence: low),97,1
+11658704,src/speedtree/frondengine_ob1_variant.cpp,6440,?UpdateState_00b1e5d0@S00b1e5d0_Obj@@QAEXXZ,"std::vector<std::vector<float,std::allocator<float> >,std::allocator<std::vector<float,std::allocator<float> > > >::vector<std::vector<float,std::allocator<float> >,std::allocator<std::vector<float,std::allocator<float> > > >",low,GUESS 0x00b1e5d0 (confidence: low),97,1
+11717456,src/speedtree/treeengine_ob1_variant.cpp,1909,??1FUN_00b2cb50@@QAE@XZ,CLeafLodEngine::~CLeafLodEngine,medium,,97,1
+11736192,src/staging/blk_00b20000_od_ob1_variant.cpp,3037,??1FUN_00b31480@@QAE@XZ,,,,97,1
+11738112,src/staging/blk_00b20000_od_ob1_variant.cpp,3447,??1FUN_00b31c00@@QAE@XZ,,,,97,1
+11745152,src/staging/blk_00b20000_od_ob1_variant.cpp,4447,??1FUN_00b33780@fnv_00b33780@@QAE@XZ,,,,97,1
+11767952,src/staging/blk_00b20000_od_ob1_variant.cpp,8265,??1FUN_00b39090@fnv_00b39090@@QAE@XZ,,,,97,1
+11782416,src/staging/blk_00b20000_od.cpp,55,?InitVTable@FUN_00b3c910_class@@QAEXXZ,,,,20,1
+11786240,src/staging/blk_00b20000_od.cpp,1253,?ClearString@FUN_00b3d800_cls@@QAEXXZ,,,,34,1
+11811920,src/speedtree/librandom_source/robertdavies_random.cpp,223,??1SymGen@@UAE@XZ,SymGen::~SymGen,high,,19,1
+11854144,src/staging/blk_00b40000_o2.cpp,2199,?Object_ForwardCall_00b4e140@@YAXXZ,,,GUESS 0x00b4e140 (confidence: low),5,1
+11900320,src/staging/blk_00b40000_o2.cpp,2214,?j_au_re_GameHeapFree_33@FUN_00b595a0_cls@@QAEXXZ,,,COMMUNITY 0x00b595a0,5,1
+11928544,src/staging/blk_00b60000_o2.cpp,220,??1?$NiTMapBase@V?$DFALL@V?$NiTMapItem@IPAVOwnerBucket@@@@@@IPAVOwnerBucket@@@@UAE@XZ,,,,28,1
+11928576,src/staging/blk_00b60000_o2.cpp,227,??1?$NiTMapBase@V?$DFALL@V?$NiTMapItem@PBDV?$NiPointer@VB61Entry@@@@@@@@PBDV?$NiPointer@VB61Entry@@@@@@UAE@XZ,,,,28,1
+11943264,src/staging/blk_00b60000_o2.cpp,286,??1?$NiTMapBase@V?$NiTPointerAllocator@I@@PAVNiAVObject@@_N@@UAE@XZ,,,,28,1
+11947792,src/bsshader/bsshaderaccumulator.cpp,1506,?RemoveAll_Thunk@BSShaderAccumulatorPassIndexList_W@@QAEXXZ,,,GUESS 0x00b64f10 (confidence: medium),5,1
+11949440,src/bsshader/bsshaderaccumulator.cpp,115,?ClearActivePasses@BSShaderAccumulator@@QAEXXZ,BSShaderAccumulator::ClearActivePasses,high,,47,1
+11969808,src/staging/blk_00b60000_o2.cpp,7408,?j_DList_Init@@YAXXZ,,,COMMUNITY 0x00b6a510,5,1
+11981104,src/staging/blk_00b60000_o2.cpp,2834,?BSTextureManager_ClearShadowDepthBuffer@FUN_00b6d130_cls@@QAEXXZ,BSTextureManager::ClearShadowDepthBuffer,high,XBOX_RETAIL_PDB 0x00b6d130,50,1
+12000112,src/staging/blk_00b60000_o2.cpp,411,?ReleaseStage@FUN_00b71b70_class@@QAEXXZ,,,,18,1
+12051200,src/staging/blk_00b60000_o2.cpp,4922,?DestroyDataArray@FUN_00b7e300_cls@fnv_00b7e300@@QAEXXZ,,,,47,1
+12057920,src/staging/blk_00b60000_o2.cpp,10610,?Object_ProcessState_00b7fd40@@YAXXZ,,,GUESS 0x00b7fd40 (confidence: low),5,1
+12104080,src/bsshader/imagespacemanager.cpp,338,?GetDepthRenderedTexture@ImageSpaceManager@@QAEPAVBSRenderedTexture@@XZ,ImageSpaceManager::GetDepthRenderedTexture,high,,35,1
+12104624,src/bsshader/imagespacemanager.cpp,958,?SetupShader@ImageSpaceManager@@QAEXXZ,ImageSpaceManager::ReloadShaders,medium,,63,1
+12168896,src/bsshader/bsbatchrenderer.cpp,108,?ReleaseGeometryGroups@BSBatchRenderer@@QAEXXZ,,,,156,1
+12183792,src/bsshader/shadowscenelight.cpp,,??1?$BSSimpleArray@PAX$0EAA@@@UAE@XZ,,,,46,1
+12199312,src/staging/blk_00ba0000_o2.cpp,9384,?AllocateStorage_00ba2590@ISKernelEffect@@QAEXXZ,ImageSpaceEffectWaterFFT::Do_InitializeUtilityBuffers,low,GUESS 0x00ba2590 (confidence: low),340,1
+12203552,src/bsshader/mtrenderingsystem_o2_variant.cpp,779,??1FUN_00ba3620@@QAE@XZ,,,,109,1
+12205328,src/staging/blk_00ba0000_o2.cpp,332,?UpdateState_00ba3d10@FUN_00ba3d10_Class@@QAEXXZ,,,GUESS 0x00ba3d10 (confidence: low),17,1
+12227120,src/bsshader/tallgrassshader.cpp,240,?Tallgrassshader_ReleaseStorage_00ba9230@@YIXPAPAXH@Z,,,GUESS 0x00ba9230 (confidence: low),21,1
+12712480,src/gamebryo2.2/corelibs/niparticle/nipsysmeshemitter.cpp,602,?Object_ForwardCall_00c1fa20@@YAXXZ,,,GUESS 0x00c1fa20 (confidence: low),5,1
+12734192,src/gamebryo2.2/corelibs/niparticle/nipsysdata_o2_variant.cpp,105,?DestroyParticleData@@YIXPAVNiPSysData@@@Z,NiPSysData::~NiPSysData,low,,43,1
+12737216,src/gamebryo2.2/corelibs/niparticle/nipsysupdatetask.cpp,165,?DestroyManager@@YAXXZ,NiPSysUpdateTask::_SDMShutdown,medium,,109,1
+12804800,src/gamebryo2.2/corelibs/niconsolerenderer/niconsolepersistentsrctexturerendererdata_od_variant.cpp,71,?UpdateFields_00c362c0@S_00c362c0@@QAEXXZ,NiPointer<BSMultiBoundShape>::NiPointer<BSMultiBoundShape>,low,GUESS 0x00c362c0 (confidence: low),59,1
+12820864,src/staging/blk_00c20000_od_ob1_variant.cpp,3008,?ProcessState_00c3a180@S00c3a180_cls@@QAEXXZ,,,GUESS 0x00c3a180 (confidence: low),77,1
+12820944,src/staging/blk_00c20000_od_ob1_variant.cpp,3028,?ProcessState_00c3a1d0@FUN_00c3a1d0_cls@@QAEXXZ,,,GUESS 0x00c3a1d0 (confidence: low),77,1
+12847376,src/staging/blk_00c40000_od.cpp,2514,?CallObjA@FUN_00c40910_Class@@QAEXXZ,,,,31,1
+12847504,src/staging/blk_00c40000_od.cpp,53,?SetVtableAndProcessState_00c40990@FUN_00c40990_Class@@QAEXXZ,BSTaskManagerIterator<__int64>::~BSTaskManagerIterator<__int64>,low,GUESS 0x00c40990 (confidence: low),20,1
+12929040,src/gamebryo2.2/corelibs/nimain/niintegersextradata.cpp,213,?SetVtableAndProcessState_00c54810@S@@QAEXXZ,NiTObjectArray<FurnitureMark>::~NiTObjectArray<FurnitureMark>,medium,GUESS 0x00c54810 (confidence: low),51,1
+12958480,src/staging/blk_00c40000_od_ob1_variant.cpp,6043,??1FUN_00c5bb10@@QAE@XZ,,,,77,1
+12970848,src/staging/blk_00c40000_od.cpp,1124,?ResetAndFreeAlias@FUN_00c5eb60_Class@@QAEXXZ,NiTPrimitiveArray<NiParticles *>::~NiTPrimitiveArray<NiParticles *>,medium,,43,1
+12986512,src/staging/blk_00c60000_od.cpp,532,??1?$NiTArray@V?$NiPointer@VNiAVObject@@@@V?$NiTMallocInterface@V?$NiPointer@VNiAVObject@@@@@@@@UAE@XZ,BSPSysArrayEmitter::~BSPSysArrayEmitter,low,,43,1
+12998272,src/staging/blk_00c60000_od.cpp,544,??1?$NiTArray@PAVBSAttachPointPair@@V?$NiTMallocInterface@PAVBSAttachPointPair@@@@@@UAE@XZ,NiTPrimitiveArray<BSAttachPointPair *>::~NiTPrimitiveArray<BSAttachPointPair *>,low,,43,1
+13002224,src/staging/blk_00c60000_o2.cpp,2074,?SetVptr00@FUN_00c665f0_cls@@QAEXXZ,,,GUESS 0x00c665f0 (confidence: low),7,1
+13008976,src/gamebryo2.2/corelibs/nimain/nistream.cpp,4382,?bhkTaskletManagerCallback_bhkThreadState_CreateThreadMemory@TaskManager@fnv_00c68050@@QAEXXZ,bhkTaskletManagerCallback::bhkThreadState::CreateThreadMemory,high,XBOX_RETAIL_PDB 0x00c68050,245,1
+13009232,src/gamebryo2.2/corelibs/nimain/nistream.cpp,4958,??1FUN_00c68150@@QAE@XZ,,,,90,1
+13011120,src/staging/blk_00c60000_o2.cpp,3660,?ProcessEntries_00c688b0@FUN_00c688b0_cls@@QAEXXZ,bhkWorld::DoObjects,low,GUESS 0x00c688b0 (confidence: low),66,1
+13027376,src/staging/blk_00c60000_o2.cpp,5803,?SetVptr00@FUN_00c6c830_cls@@QAEXXZ,,,GUESS 0x00c6c830 (confidence: low),7,1
+13028512,src/staging/blk_00c60000_o2.cpp,524,?release@FUN_00c6cca0@@QAEXXZ,,,,22,1
+13050384,src/fallout/ai/mobileobject_o2_variant.cpp,40,?UpdateState_00c72210@UnkHolder@@QAEXXZ,,,GUESS 0x00c72210 (confidence: low),64,1
+13060000,src/staging/blk_00c60000_o2.cpp,15967,?SetVirtualTable_00c747a0@FUN_00c747a0_Class@@QAEXXZ,,,GUESS 0x00c747a0 (confidence: low),7,1
+13060352,src/staging/blk_00c60000_o2.cpp,15976,?Object_ForwardCall_00c74900@@YAXXZ,,,GUESS 0x00c74900 (confidence: low),5,1
+13065408,src/staging/blk_00c60000_o2.cpp,699,?Object_ReleaseStorage_00c75cc0@@YIXPAV?$NiTMapBase@V?$DFALL@V?$NiTMapItem@PBDV?$NiPointer@VbhkPoseArray@@@@@@@@PBDV?$NiPointer@VbhkPoseArray@@@@@@PAX@Z,,,GUESS 0x00c75cc0 (confidence: medium),28,1
+13065728,src/staging/blk_00c60000_o2.cpp,711,?Init@fnv_00c75e00@@YIXPAV?$NiTMapBase@V?$DFALL@V?$NiTMapItem@PBDV?$NiPointer@VbhkRagdollShareData@@@@@@@@PBDV?$NiPointer@VbhkRagdollShareData@@@@@@PAX@Z,,,,28,1
+13066112,src/staging/blk_00c60000_o2.cpp,730,?Init@fnv_00c75f80@@YIXPAV?$NiTMapBase@V?$DFALL@V?$NiTMapItem@PAVNiAVObject@@F@@@@PAVNiAVObject@@F@@PAX@Z,,,,28,1
+13084208,src/staging/blk_00c60000_o2.cpp,913,?SetVtableAndProcessState_00c7a630@FUN_00c7a630_class@@QAEXXZ,,,GUESS 0x00c7a630 (confidence: low),46,1
+13084256,src/staging/blk_00c60000_o2.cpp,12113,?SetVirtualTable_00c7a660@S_00c7a660_Foo@@QAEXXZ,,,GUESS 0x00c7a660 (confidence: low),46,1
+13086896,src/staging/blk_00c60000_o2.cpp,12391,?UpdateState_00c7b0b0@FUN_00c7b0b0_class@fnv_00c7b0b0@@QAEXXZ,"BSSimpleArray<bhkRagdollController::BoneTransf,1024>::Add",low,GUESS 0x00c7b0b0 (confidence: low),62,1
+13087024,src/staging/blk_00c60000_o2.cpp,12426,?UpdateState_00c7b130@FUN_00c7b130_cls@fnv_00c7b130@@QAEXXZ,,,GUESS 0x00c7b130 (confidence: low),12,1
+13090576,src/staging/blk_00c60000_o2.cpp,15651,?UpdateState_00c7bf10@FUN_00c7bf10_cls@@QAEXXZ,hkaPose::~hkaPose,low,GUESS 0x00c7bf10 (confidence: low),62,1
+13090640,src/staging/blk_00c60000_o2.cpp,12523,?UpdateState_00c7bf50@FUN_00c7bf50_cls@fnv_00c7bf50@@QAEXXZ,hkaPoseMatchingUtility::~hkaPoseMatchingUtility,low,GUESS 0x00c7bf50 (confidence: low),58,1
+13090704,src/staging/blk_00c60000_o2.cpp,12560,?ReleaseBuffer@FUN_00c7bf90_cls@fnv_00c7bf90@@QAEXXZ,hkaSkeletonMapper::operator new,low,,62,1
+13096064,src/fallout/ai/actor_o2_variant.cpp,838,?UpdateFields_00c7d480@FUN_00c7d480_cls@@QAEXXZ,,,,157,1
+13096064,src/fallout/ai/actor_o2_variant_gs_nogs_variant.cpp,445,,,,,,0
+13096064,src/fallout/ai/actor_o2_variant_od_oy_noo2_variant.cpp,450,,,,,,0
+13096224,src/fallout/ai/actor_o2_variant.cpp,891,?UpdateFields_00c7d520@FUN_00c7d520_cls@fnv_00c7d520@@QAEXXZ,,,,157,1
+13096384,src/fallout/ai/actor_o2_variant.cpp,944,?ProcessEntries_00c7d5c0@FUN_00c7d5c0_cls@@QAEXXZ,bhkRagdollController::GetWorld,low,GUESS 0x00c7d5c0 (confidence: low),103,1
+13097104,src/fallout/ai/actor_o2_variant.cpp,620,?ProcessEntries_00c7d890@FUN_00c7d890_cls@@QAEXXZ,,,GUESS 0x00c7d890 (confidence: low),105,1
+13105984,src/staging/blk_00c60000_o2.cpp,937,?UpdateFields_00c7fb40@FUN_00c7fb40@@QAEXXZ,,,GUESS 0x00c7fb40 (confidence: low),14,1
+13108784,src/staging/blk_00c80000_o2.cpp,372,?ResetHolder@FUN_00c80630_holder@@QAEXXZ,,,,46,1
+13114080,src/staging/blk_00c80000_o2.cpp,1725,?InitOnce@FUN_00c81ae0_cls@@QAEXXZ,bhkBlendCollisionObject::IncForceAdd,low,,85,1
+13114176,src/staging/blk_00c80000_o2.cpp,7673,?UpdateCountdown@S_00c81b40_Owner@@QAEXXZ,bhkBlendCollisionObject::DecForceAdd,low,,77,1
+13146976,src/havok/common/base/object/hkreferencedobject.cpp,932,?SetRetainedReference@Obj_00c89b60@@QAEXPAURef_00c89b60@@@Z,,,GUESS 0x00c89b60 (confidence: medium),140,1
+13147120,src/havok/common/base/object/hkreferencedobject.cpp,448,?UpdateState_00c89bf0@Owner_9bf0@@QAEXPAUObject_9bf0@@@Z,,,GUESS 0x00c89bf0 (confidence: low),140,1
+13205376,src/havok/physics/dynamics/world/hkpworld.cpp,3678,?hkpWorld_addPhysicsSystem@SystemWorld@@QAEXPAVhkpPhysicsSystem@@@Z,hkpWorld::addPhysicsSystem,high,HAVOK_LIB 0x00c97f80,322,1
+13213360,src/havok/physics/dynamics/world/hkpworld.cpp,4358,??0FUN_00c99eb0@fnv_00c99eb0@@QAE@XZ,hkDebugDisplay::hkDebugDisplay,high,,88,1
+13241392,src/staging/blk_00ca0000_o2.cpp,15829,?SetVtbl@RagdollRaycastCleanup@@QAEXXZ,,,GUESS 0x00ca0c30 (confidence: low),7,1
+13241664,src/staging/blk_00ca0000_o2.cpp,379,?UpdateFields_00ca0d40@FUN_00ca0d40_class@@QAEXXZ,hkaDetectRagdollPenetration::Output::Output,low,GUESS 0x00ca0d40 (confidence: low),46,1
+13251936,src/unmapped/debugtextparticlesystem.cpp,24,?Object_UpdateFields_00ca3560@@YIXPAPAHH@Z,,,GUESS 0x00ca3560 (confidence: low),14,1
+13255792,src/staging/blk_00ca0000_o2.cpp,167,?UpdateState_00ca4470@FUN_00ca4470_Class@@QAEXXZ,,,GUESS 0x00ca4470 (confidence: low),17,1
+13277440,src/staging/blk_00ca0000_o2.cpp,857,?Object_SetVirtualTable_00ca9900@@YIXPAH@Z,,,GUESS 0x00ca9900 (confidence: low),7,1
+13344720,src/staging/blk_00ca0000_o2.cpp,6845,?ResetAndFreeData@FUN_00cb9fd0_cls@@QAEXXZ,bhkRagdollTemplate::IsEqual,low,,46,1
+13348272,src/staging/blk_00ca0000_o2.cpp,11849,??1FUN_00cbadb0_Obj@@UAE@XZ,"BSSimpleArray<NiPointer<bhkRagdollTemplateData>,1024>::~BSSimpleArray<NiPointer<bhkRagdollTemplateData>,1024>",low,,64,1
+13354784,src/staging/blk_00ca0000_o2.cpp,309,??1?$NiTMapBase@V?$DFALL@V?$NiTMapItem@PAVNiAVObject@@PAV?$BSSimpleList@PAVbhkLiquidAction@@@@@@@@PAVNiAVObject@@PAV?$BSSimpleList@PAVbhkLiquidAction@@@@@@UAE@XZ,,,,28,1
+13363408,src/staging/blk_00ca0000_o2_rtm_variant.cpp,9802,?bhkCollisionBox_Update@BoundOwner@@QAEXXZ,bhkCollisionBox::Update,high,COMMUNITY 0x00cbe8d0,285,1
+13366208,src/staging/blk_00ca0000_o2.cpp,7462,?FreeData@FUN_00cbf3c0_cls@fnv_00cbf3c0@@QAEXXZ,hkJobQueueCinfo::hkJobQueueCinfo,low,,62,1
+13366576,src/staging/blk_00ca0000_o2.cpp,10751,?Runtime_ClearLists_Thunk@@YAXXZ,,,GUESS 0x00cbf530 (confidence: medium),5,1
+13376176,src/staging/blk_00cc0000_o2.cpp,532,?DestroyAndFreeAlias@FUN_00cc1ab0_class@@QAEXXZ,,,,17,1
+13426896,src/staging/blk_00cc0000_o2.cpp,11783,?ClearAndFree@FUN_00cce0d0_cls@fnv_00cce0d0@@QAEXXZ,bhkConvexVerticesShape::CreateObject,low,,59,1
+13455440,src/havok/common/base/math/matrix/hkmatrix3.cpp,624,?ComputeInverseWithDeterminantThreshold@S_00cd55a0@@QAEXXZ,,,GUESS 0x00cd5050 (confidence: medium),233,1
+13521392,src/havok/common/base/math/qstransform/hkqstransform.cpp,119,?BuildMatrixFromRotationScaleAndPosition@QsTransformFloats@@QAEXH@Z,hkQsTransform::get4x4ColumnMajor,low,GUESS 0x00ce51f0 (confidence: medium),159,1
+13540592,src/havok/animation/ragdoll/utils/hkaragdollutils_gs_nogs_variant.cpp,165,?_accessConstraintPivotB@@YAPAXPAUOwner390@@@Z,_accessConstraintPivotB,high,HAVOK_LIB 0x00ce9cf0,192,1
+13585632,src/havok/physics/dynamics/action/hkpbinaryaction.cpp,163,?hkpBinaryAction_setEntityA@FUN_00cf4ce0_class@@QAEXPAX@Z,hkpBinaryAction::setEntityA,high,HAVOK_LIB 0x00cf4ce0,73,1
+13595968,src/havok/physics/dynamics/world/util/hkpworldoperationqueue.cpp,98,?AddEntry@S_00cf7540@@QAEXPAUS_00cf7540_Ref@@0HH@Z,,,,116,1
+13596304,src/havok/physics/dynamics/world/util/hkpworldoperationqueue.cpp,1017,?queueOperation@hkpWorldOperationQueue@fnv_00cf7690@@QAEXPAUElem@2@@Z,hkpWorldOperationQueue::queueOperation,so its spelling stays,,1096,1
+13597408,src/havok/physics/dynamics/world/util/hkpworldoperationqueue.cpp,1384,?hkpWorldOperationQueue_executeAllPendingBodyOperations@S_00cf7ae0@fnv_00cf7ae0@@QAEXXZ,hkpWorldOperationQueue::executeAllPendingBodyOperations,high,HAVOK_LIB 0x00cf7ae0,301,1
+13600496,src/staging/blk_00ce0000_o2.cpp,131,?IsFieldEqual@FUN_00cf86f0_class@@QAEHXZ,,,,24,1
+13600528,src/staging/blk_00ce0000_o2.cpp,953,?hkpSimulation_isSimulationAtPsi@FUN_00cf8710_cls@@QAE_NXZ,,,HAVOK_LIB 0x00cf8710,24,1
+13621744,src/havok/physics/dynamics/collide/hkpsimpleconstraintcontactmgr.cpp,545,?hkpDynamicsCpIdMgr_getAllUsedIds@hkpShapeKeyMaskCFD9@fnv_00cfd9f0@@QBEXAAV?$hkArray@GUhkContainerHeapAllocator@@@@@Z,hkpDynamicsCpIdMgr::getAllUsedIds,high,HAVOK_LIB 0x00cfd9f0,84,1
+13629872,src/havok/physics/dynamics/entity/util/hkpentitycallbackutil.cpp,24,?Hkpentitycallbackutil_RemoveNullEntries@@YAXAAUCFF9B0SmallArray@@@Z,hkAllocateChunk<void>,low,GUESS 0x00cff9b0 (confidence: high),76,1
+13662960,src/havok/physics/dynamics/phantom/hkpphantom.cpp,289,?hkpPhantom_removeNullPhantomListeners@PhantomOperations@@QAEXXZ,hkpPhantom::removeNullPhantomListeners,high,HAVOK_LIB 0x00d07af0,91,1
+13665648,src/havok/physics/dynamics/world/util/aabbtree/hkpaabbtreeworldmanager.cpp,503,?hkpAabbTreeWorldManager_removeObjectFromTree@hkHandlerD085@@QAEXPAVhkpEntity@@@Z,hkpAabbTreeWorldManager::removeObjectFromTree,high,HAVOK_LIB 0x00d08570,108,1
+13673072,src/staging/blk_00d00000_o2.cpp,53,?ClearEntryByKey_Thunk@FUN_00d0a270_class@@QAEXH@Z,,,GUESS 0x00d0a270 (confidence: medium),19,1
+13674512,src/havok/physics/dynamics/world/util/kdtree/hkpkdtreeworldmanager.cpp,1336,?hkpKdTreeWorldManager_buildTreeDistributed@Manager@@QAEXPAPAUTree@@PAUInput@@PAUQueue@@PAUWorkers@@@Z,hkpKdTreeWorldManager::buildTreeDistributed,high,HAVOK_LIB 0x00d0a810,1068,1
+13812672,src/havok/common/base/memory/allocator/thread/hkthreadmemory.cpp,175,?AllocateBlock@CachedBlockAllocator@@QAEPAXH@Z,hkThreadMemory::onRowEmpty,low,,132,1
+13812816,src/havok/common/base/memory/allocator/thread/hkthreadmemory.cpp,759,?hkThreadMemory_onRowFull@Owner219@@QAEXHPAUNode219@@@Z,hkThreadMemory::onRowFull,high,HAVOK_LIB 0x00d2c450,198,1
+13921520,src/havok/common/base/reflection/hkclass.cpp,427,?FindEntry@hkCustomAttributes@@QBEPBVhkVariant@@PBD@Z,,,,72,1
+13922352,src/havok/common/base/reflection/hkclass.cpp,463,?FindMemberIndexByName@@YIHPBVhkClass@@PAXPBD@Z,hkClass::getMemberIndexByName,low,,73,1
+13922432,src/havok/common/base/reflection/hkclass.cpp,122,?FindDeclaredMemberIndexByName@@YIHPBVhkClass@@PAXPBD@Z,,,,73,1
+13924544,src/havok/common/serialize/util/hkbuiltintyperegistry.cpp,13,?Initialize@hkDefaultBuiltinTypeRegistry@@QAEPAV1@XZ,,,,27,1
+14036576,src/havok/physics/utilities/visualdebugger/viewer/collide/hkpweldingviewer.cpp,16,?hkpWeldingViewer_registerViewer@@YAXXZ,hkpWeldingViewer::registerViewer,high,XBOX_RETAIL_PDB 0x00d62e60,27,1
+14109552,src/staging/blk_00d60000_o2.cpp,2244,?AssignNodeFlags@@YAXPAPAUNode@@HI@Z,,,,251,1
+14131584,src/havok/common/internal/geometryprocessing/convexhull/hkgpconvexhull_gs_ehsc_nogs_noehsc_variant.cpp,3346,?ProcessEntries_00d7a180@Centroid352@@QAEABVHullVectorCallLocal_00d75cb0@@XZ,,,GUESS 0x00d7a180 (confidence: low),123,1
+14143232,src/havok/common/internal/geometryprocessing/convexhull/hkgpconvexhull_gs_ehsc_nogs_noehsc_variant.cpp,5339,?hkgpConvexHullImpl_getEdgeLengths@S00d7cf00_Hull@@QBEMXZ,hkgpConvexHullImpl::getEdgeLengths,high,XBOX_RETAIL_PDB 0x00d7cf00,700,1
+14159760,src/havok/common/internal/geometryprocessing/convexhull/hkgpconvexhull.cpp,4567,?hkgpConvexHullImpl_generateVertexAdjacencyGraph@HkHull@@QAEXAAV?$hkArray@HUhkContainerHeapAllocator@@@@0@Z,hkgpConvexHullImpl::generateVertexAdjacencyGraph,high,HAVOK_LIB 0x00d80f90,943,1
+14171952,src/havok/common/internal/geometryprocessing/convexhull/hkgpconvexhull_gs_ehsc_nogs_noehsc_variant.cpp,9291,?ProcessEntries_00d83f30@S83_Mesh@@QAEXPAUS83_Options@@@Z,hkgpConvexHullImpl::simplify,high,GUESS 0x00d83f30 (confidence: low),2088,1
+14179648,src/staging/blk_00d80000_o2.cpp,4587,?Object_ProcessEntries_00d85d40@@YAXPAUListenerArray@@@Z,,,GUESS 0x00d85d40 (confidence: low),76,1
+14186336,src/havok/unplaced/hkstringmap.cpp,102,?ClearEntries@FUN_00d87760_class@@QAEXXZ,,,,39,1
+14186784,src/havok/common/base/thread/thread/win32/hkwin32thread.cpp,13,?hkThread_stopThread@FUN_00d87920_cls@@QAEXXZ,hkThread::stopThread,high,HAVOK_LIB 0x00d87920,24,1
+14251792,src/havok/common/internal/kdtree/hkkdtree.cpp,32,?ClearEntryByKey@FUN_00d97710_class@@QAEXH@Z,,,,94,1
+14270192,src/havok/common/internal/collide/tree/aabbtree/hkaabbtree.cpp,222,?AppendElement@Owner@@QAEPAGG@Z,"hkAabbTree<hkAabbTreeData::hkAabbTreeAabb16,unsigned short>::NodeManager::removeAt",low,,61,1
+14298000,src/staging/blk_00da0000_o2.cpp,1592,?Initialize@FUN_00da2b90_Obj@@QAEPAIXZ,,,,35,1
+14386496,src/havok/common/serialize/version/hkversionpatchmanager.cpp,182,??0FUN_00db8540@fnv_00db8540@@QAE@XZ,hkVersionPatchManager::hkVersionPatchManager,high,,157,1
+14455360,src/havok/common/serialize/data/dict/hkdataobjectdict.cpp,6788,?hkDataWorldDict_ObjectTracker_findTrackedClasses@hkMapDC92@@QAEXAAV?$hkArray@HUhkContainerHeapAllocator@@@@@Z,hkDataWorldDict::ObjectTracker::findTrackedClasses,high,XBOX_PDB 0x00dc9240,133,1
+14459328,src/havok/common/serialize/data/dict/hkdataobjectdict.cpp,189,??0FUN_00dca1c0@@QAE@XZ,,,,31,1
+14459488,src/havok/common/serialize/data/dict/hkdataobjectdict.cpp,1456,??0FUN_00dca260_Class@@QAE@XZ,,,,31,1
+14460320,src/havok/common/serialize/data/dict/hkdataobjectdict.cpp,1554,??0FUN_00dca5a0_Class@@QAE@XZ,,,,31,1
+14460496,src/havok/common/serialize/data/dict/hkdataobjectdict.cpp,1580,??0FUN_00dca650@@QAE@XZ,,,,31,1
+14461776,src/havok/common/serialize/data/dict/hkdataobjectdict.cpp,8407,?RenameMappedObject@DCAB_Owner@@QAEXPAUDCAB_Object@@PBD@Z,,,GUESS 0x00dcab50 (confidence: medium),96,1
+14516160,src/havok/common/base/memory/allocator/freelist/hklargeblockallocator.cpp,115,?ProcessAllItems@hkLargeBlockAllocator@@QAEXXZ,hkLargeBlockAllocator::forAllAllocs,low,,70,1
+14520896,src/staging/blk_00dc0000_o2.cpp,2875,?hkProcessFactory_getProcessName@FUN_00dd9240_cls@@QAEHH@Z,hkProcessFactory::getProcessName,high,HAVOK_LIB 0x00dd9240,47,1
+14521440,src/havok/common/visualize/hkprocessfactory.cpp,69,?Initialize@FUN_00dd9460_cls@@QAEPAV1@XZ,hkProcessFactory::hkProcessFactory,high,,86,1
+14527904,src/havok/common/visualize/serialize/hkdisplayserializeistream_ehsc_noehsc_variant.cpp,177,?UpdateFields_00ddada0@hkDisplaySerializeIStream@@QAEXAAPAVhkDisplayGeometry@@@Z,hkDisplaySerializeIStream::readDisplayGeometry,low,GUESS 0x00ddada0 (confidence: low),1348,1
+14530384,src/havok/common/visualize/process/hkinspectprocess.cpp,63,?hkInspectProcess_registerProcess@@YAXXZ,hkInspectProcess::registerProcess,high,XBOX_RETAIL_PDB 0x00ddb750,27,1
+14611824,src/havok/physics/dynamics/collide/filter/pair/hkppaircollisionfilter.cpp,1580,?hkReal_IntegrateConstraintSchemas@@YAXABUConstraintSolverInfo@@PBUFloatRecord@@PBVSolverSchemaHeader@@PBVQuantizedBoundsData@@@Z,,,GUESS 0x00def570 (confidence: medium),4360,1
+14704096,src/staging/blk_00e00000_o2.cpp,7320,?ReverseBytesInGroupsOfFour@@YAXPAE@Z,,,,50,1
+14773792,src/staging/blk_00e00000_o2.cpp,7840,?hkgpMesh_isConcave@@YGHHHM@Z,hkgpMesh::isConcave,high,XBOX_RETAIL_PDB 0x00e16e20,44,1
+14808288,src/havok/common/internal/geometryprocessing/mesh/hkgpmesh.cpp,18334,?hkgpMesh_fillHoles@FillHolesMesh@@QAEXUParameterHandle@@@Z,hkgpMesh::fillHoles,high,XBOX_RETAIL_PDB 0x00e1f4e0,7195,1
+14875664,src/havok/animation/animation/animation/waveletcompressed/hkawaveletcompressedanimation.cpp,584,?hkaWaveletCompressedAnimation_handleEndian@@YIXPAVhkaWaveletCompressedAnimation@@@Z,hkaWaveletCompressedAnimation::handleEndian,high,HAVOK_LIB 0x00e2fc10,1176,1
+14883072,src/havok/animation/animation/animation/splinecompressed/hkasplinecompressedanimationctor.cpp,368,?hkaSplineCompressedAnimation_handleEndian@e319Cls@@QAEXXZ,hkaSplineCompressedAnimation::handleEndian,high,HAVOK_LIB 0x00e31900,219,1
+14897232,src/havok/animation/animation/animation/deltacompressed/hkadeltacompressedanimation.cpp,439,?hkaDeltaCompressedAnimation_handleEndian@AnimationEndian@@QAEXXZ,hkaDeltaCompressedAnimation::handleEndian,high,HAVOK_LIB 0x00e35050,1108,1
+14903552,src/havok/physics/vehicle/wheelcollide/linearcast/hkpvehiclelinearcastwheelcollide.cpp,423,?centerWheelContactPoint@hkpVehicleLinearCastWheelCollide@@QAEXHEPAVhkVector4@@@Z,hkpVehicleLinearCastWheelCollide::centerWheelContactPoint,high,XBOX_PDB 0x00e36900,79,1
+14913936,src/havok/physics/vehicle/hkpvehicleinstance.cpp,1026,?hkpVehicleInstance_stepVehicle@VehicleInstance@@QAEXPBUVehicleStepInfo@@@Z,hkpVehicleInstance::stepVehicle,high,HAVOK_LIB 0x00e39190,128,1
+14913936,src/havok/physics/vehicle/hkpvehicleinstance_rtmfull_variant.cpp,975,,hkpVehicleInstance::stepVehicle,high,HAVOK_LIB 0x00e39190,,0
+15019840,src/staging/blk_00e40000_o2.cpp,1208,?Object_GetGlobalValue_00e52f40@@YAMXZ,,,GUESS 0x00e52f40 (confidence: low),7,1
+15019856,src/staging/blk_00e40000_o2.cpp,1217,?Runtime_GetField010ec960@@YAMXZ,,,GUESS 0x00e52f50 (confidence: low),7,1
+15019872,src/staging/blk_00e40000_o2.cpp,1226,?Object_GetGlobalValue_00e52f60@@YAMXZ,,,GUESS 0x00e52f60 (confidence: low),7,1
+15019888,src/staging/blk_00e40000_o2.cpp,1235,?Runtime_GetField010ec964@@YAMXZ,,,GUESS 0x00e52f70 (confidence: low),7,1
+15019904,src/staging/blk_00e40000_o2.cpp,1244,?Object_GetDAT_010ec968_00e52f80@@YAMXZ,,,GUESS 0x00e52f80 (confidence: low),7,1
+15019920,src/staging/blk_00e40000_o2.cpp,1253,?Runtime_GetDAT0104da4c@@YAMXZ,,,GUESS 0x00e52f90 (confidence: low),7,1
+15076592,src/staging/blk_00e60000_o2.cpp,8312,?ApplyOperator@@YAHHH@Z,,,,80,1
+15133728,src/gamebryo2.2/corelibs/niconsolerenderer/niconsolerenderer.cpp,5449,?ShutdownE6EC20@@YAXXZ,,,,103,1
+15157824,src/staging/blk_00e60000_o2.cpp,5189,?NiXenonRenderer_AddToBatch@FUN_00e74a40_shell@@QAEXPAUE74Geometry@@@Z,NiXenonRenderer::AddToBatch,high,XBOX_RETAIL_PDB 0x00e74a40,446,1
+15181664,src/gamebryo2.2/corelibs/niconsolerenderer/niconsolerenderer_decl_variant.cpp,14525,?Object_ProcessEntries_00e7a760@@YA_NXZ,NiD3DShaderDeclaration::InitializePackingFunctions,low,GUESS 0x00e7a760 (confidence: low),254,1
+15199376,src/staging/blk_00e60000_o2.cpp,404,?CreateStagePool@@YAXXZ,NiD3DTextureStage::InitializePools,medium,,53,1
+15199616,src/staging/blk_00e60000_o2.cpp,4773,?DestroyStagePool@fnv_00e7ed80@@YAXXZ,,,,100,1
+15208704,src/gamebryo2.2/corelibs/niconsolerenderer/nid3dshader.cpp,65,?_SDMInit@NiD3DShader@@SAXXZ,NiD3DShader::_SDMInit,high,XBOX_RETAIL_PDB 0x00e81100,103,1
+15211088,src/gamebryo2.2/corelibs/niconsolerenderer/nid3dshaderinterface.cpp,152,?NiD3DShaderInterface_dtor@@YIXPAVNiD3DShaderInterface@@H@Z,NiD3DShaderInterface::~NiD3DShaderInterface,high,XBOX_RETAIL_PDB 0x00e81a50,53,1
+15260560,src/gamebryo2.2/corelibs/niconsolerenderer/niconsolefragmentshader.cpp,394,??0NiDX9FragmentShader@@QAE@I@Z,,,,71,1
+15277616,src/staging/blk_00e80000_o2.cpp,1283,?UpdateState_00e91e30@FUN_00e91e30_This@@QAEPAXXZ,,,GUESS 0x00e91e30 (confidence: low),42,1
+15282144,src/gamebryo2.2/corelibs/niconsolerenderer/nid3dshaderprogramfactory.cpp,92,?NiD3D10ShaderProgramFactory_GetFirstProgramDirectory@@YIHPAULst@@HPAPAUNd@@@Z,,,GAMEBRYO_LIB 0x00e92fe0,28,1
+15284576,src/gamebryo2.2/corelibs/niconsolerenderer/nid3dshaderprogramfactory.cpp,407,?NiD3DShaderProgramFactory_AddProgramDirectory@ProgFactoryDirs@@QAEXPBD@Z,NiD3DShaderProgramFactory::AddProgramDirectory,high,XBOX_RETAIL_PDB 0x00e93960,331,1
+15285168,src/gamebryo2.2/corelibs/niconsolerenderer/nid3dshaderprogramfactory.cpp,478,?NiD3DShaderProgramFactory_RemoveProgramDirectory@ShaderFactoryDirectoryView@fnv_00e93bb0@@QAEXPBD@Z,NiD3DShaderProgramFactory::RemoveProgramDirectory,high,XBOX_RETAIL_PDB 0x00e93bb0,268,1
+15286384,src/staging/blk_00e80000_o2.cpp,1408,?ReleaseOwnedObject@FUN_00e94070_Class@@QAEXPAU1@@Z,,,,46,1
+15289008,src/gamebryo2.2/corelibs/niconsolerenderer/nistaticgeometrygroup.cpp,201,??0NiStaticGeometryGroup@@QAE@XZ,NiStaticGeometryGroup::NiStaticGeometryGroup,high,,78,1
+15305904,src/staging/blk_00e80000_o2.cpp,10246,?NiPick_Results_ClearArray@E98CB0Arr@@QAEX_N@Z,,,COMMUNITY 0x00e98cb0,253,1
+15473536,src/staging/blk_00ec0000_od.cpp,474,?Initialize@FUN_00ec1b80_Class@@QAEXXZ,,,,45,1
+15473584,src/staging/blk_00ec0000_od_ob1_variant.cpp,985,??1FUN_00ec1bb0@@UAE@XZ,,,,118,1
+15473968,src/staging/blk_00ec0000_od.cpp,524,?UpdateState_00ec1d30@FUN_00ec1d30_Class@@QAEXXZ,"NiTStringTemplateMap<NiTMap<char const *,char *>,char *>::ClearValue",medium,GUESS 0x00ec1d30 (confidence: low),30,1
+15632592,src/staging/blk_00ee0000_o2.cpp,461,??1FUN_00ee88d0_cls@@UAE@XZ,,,,11,1

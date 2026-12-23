@@ -2,11 +2,23 @@
 
 An unofficial ARM64 Android port of the **Steam PC release 1.4.0.525**. It builds on Toby Tomkinson’s [Skyrim Android recompiler and runtime](https://github.com/ttom795/Skyrim_Android). You need your own copy of New Vegas, a matching unpacked executable and a Windows PC to build the APK.
 
-**Experimental · December 15, 2026**
+**Experimental · CPU29 A–E**
 
 On a Pixel 7 with a Mali-G710, test builds reached character creation, loaded and saved games, and ran outdoors and in The Strip. Crashes can still occur during play and area transitions. Recent changes handle inconsistent cleanup lists and let Android schedule the main game thread across cores 4–7 on the Pixel 7. See [testing and known issues](#4-testing-and-known-issues) for measured performance and limitations.
 
 [Game files](#game-files-you-need) · [Build](#1-building-on-windows) · [Install](#2-installing-on-android) · [Saves and logs](#3-saves-and-logs) · [Testing](#4-testing-and-known-issues)
+
+## Development builds and research
+
+CPU29 is the experimental build for Camp McCarran. It keeps the CPU28 stability checks with PGO disabled. A measures the baseline, B adds vector operations, C adds bounding sphere merging, D adds a NEON memory pool search, and E adds scene traversal. Modes are cumulative. Isolated ARM64 tests passed on a Pixel 7. Gameplay stability and sustained performance in these modes are still unverified.
+
+- [Research index and measurements in Spanish](docs/README.md) · [Investigation log](docs/research/CONTINUAR_INVESTIGACION.md)
+- [6,788 active functions and 100 ARM64 candidates](docs/research/fase31/FASE_3_1.md) · [CPU29 test protocol](tools/cpu29.md)
+- [Read-only Steam Cloud experiment](experimental/steam-reader/) runs separately from the game. No automatic synchronization is enabled.
+
+## 0.1.0-alpha.4 candidate
+
+This is a local test candidate. Gameplay acceptance is pending. The tree contains source changes and build tools. Keep the APK private while redistribution rights for the translated executable, DLLs and third-party components remain unconfirmed. See [candidate notes](ALPHA.md) for packaging, signing, save migration and the test plan.
 
 ## Functionality
 
@@ -80,13 +92,28 @@ $jdk = 'C:\Program Files\Java\jdk-21'
 
 [Build-Native.ps1](tools/Build-Native.ps1) discovers functions, generates C under `.work/gen/`, applies the Steam-specific checks and links the native runtime. The first build is the slowest. The script caches module hashes and generated tables. Its default is `O1`, with `O0` and `O2` also available. The Pixel 7 tests used `O2` with ThinLTO off. Leave `-GeneratedJobs` at its default of 2 on memory-constrained machines.
 
-To reproduce the latest Pixel 7 build, add `-CpuMode HotFunctions` to the native build command above. CPU mode controls compilation independently of the phone's scheduling policy.
+To reproduce the regular Pixel 7 build, add `-CpuMode HotFunctions` to the native build command above. CPU mode controls compilation independently of the phone's scheduling policy.
 
 | `-CpuMode` | Behavior |
 |---|---|
 | `Default` | Keeps periodic CPU profiling and frame gap logging. |
 | `LowOverhead` | Skips periodic profiling and frame gap logging while retaining crash reports. |
 | `HotFunctions` | Uses `LowOverhead` and [optimizes ten frequently sampled functions](tools/optimize-hot.py). The script verifies their input before editing the generated C. |
+| `MainProfile` | Keeps the `HotFunctions` optimizations and samples the main game thread every 2 ms of CPU time. |
+
+For diagnostics, build with `-Optimization O2 -CpuMode MainProfile`. Look for `main-profile: armed` in `/sdcard/New Vegas/port/log.txt`. Every 30 seconds the profiler lists up to 30 functions when samples are available. Percentages represent shares of captured samples and exclude time asleep or blocked. The `save/noprof.txt` flag disables profiling. Return to `HotFunctions` for performance comparisons to avoid sampling overhead.
+
+In `MainProfile`, the game also writes `perf5:` every five seconds after the first baseline. FPS counts engine frames over elapsed time. Process CPU uses 100% per busy core. For a single Pixel 7 session, run the following from PowerShell with one connected device and the game closed.
+
+```powershell
+$session = (adb shell mktemp -d /data/local/tmp/fnv-session.XXXXXX).Trim()
+adb push tools/pixel-session.sh "$session/session.sh"
+adb shell "cd $session && sh session.sh"
+# Start the game on the phone. After it exits, retrieve the results.
+adb pull $session .
+```
+
+The script waits up to one hour for launch. It samples the Pixel's CPU policies, temperatures, battery, RSS and Android GPU work counters roughly every five seconds and copies the runtime log on exit. Match CSV `boot_s` to `perf5` timestamps. GPU percentage is the app UID's active GPU time divided by elapsed time. Blank values indicate missing readings or the first baseline. Keep the terminal connected for this foreground command.
 
 Switching back to `Default` or `LowOverhead` removes the generated function optimizations on the next native build. Repackage the APK after rebuilding.
 
@@ -99,10 +126,13 @@ Use an ARM64 device running Android 9 or newer with Vulkan 1.1. Only the Pixel 7
 ### 2.1 Import through the launcher
 
 1. Copy the APK to the phone and install it. For an update, close the game first and install the new APK over the existing one.
-2. Put the game files in a dedicated folder accessible from Android’s Files app, such as `Internal storage/New Vegas/`. Keep `Data` beside the executable and DLLs. Allow storage for both the source folder and the app’s private copy.
-3. Open the [launcher](startup/LauncherActivity.java), tap **Elegir carpeta**, select `New Vegas` and grant access. Keep the launcher open during the transfer. You can also select `Data` separately if it contains `FalloutNV.esm`.
+2. Place your files directly in Internal storage/New Vegas/ with Data beside the executable and DLLs.
+3. Tap **Permitir acceso** in the launcher. On Android 11 and later enable **All files access** for this app in Settings and return. This grants broad storage access. Files already in New Vegas are used directly. Use **Elegir carpeta** only to import from another location.
 4. Tap **Ver archivos pendientes** to see what is missing. Use **Elegir archivos** to add one or more individual files. The launcher checks the unpacked executable against the hash above.
-5. Choose graphics settings and tap **Jugar**. The launcher saves your preferences before starting the game.
+5. Tap **Verificar archivos base** to check the required file list, executable hash and supported archive, master and DLL headers. This does not verify every byte of a data archive.
+6. Choose graphics settings and tap **Jugar**. The launcher saves your preferences before starting the game. The DXVK cap defaults to 30 FPS. The other choices are 24, 45 and 60 FPS.
+
+Use **Exportar partida** to copy one save to a location you control. Use **Importar partida .fos** to add it on another installation. Imported saves get a new name on collision. Keep the original, use matching DLC and check that the new installation can load it before removing the old one. **Exportar diagnóstico .zip** exports local log excerpts. Review paths and filenames before sharing a report.
 
 ```text
 New Vegas/
@@ -129,7 +159,7 @@ The [launcher checklist](startup/GameFiles.java) covers the 13 named files above
 
 ### 2.2 Deploy from a PC with ADB
 
-With USB debugging authorized and `adb` on your PATH, [deploy.py](startup/deploy.py) installs the APK, transfers the game directly to private storage, checks the sizes of the files under `Data/` and opens the launcher. Use the PowerShell variables from the build step.
+With USB debugging authorized and `adb` on your PATH, [deploy.py](startup/deploy.py) installs the APK, transfers the game to shared storage, checks the sizes of the files under `Data/` and opens the launcher. Use the PowerShell variables from the build step.
 
 ```powershell
 python .\startup\deploy.py --game-dir $game --unpacked-exe $exe
@@ -140,15 +170,18 @@ Add `--serial DEVICE_ID` if multiple devices are connected. Use `--skip-data` on
 ## 3. Saves and logs
 
 > [!WARNING]
-> The launcher copies game files into the private storage of `local.fnv.runtime`. **Uninstalling the app or clearing its storage removes local saves.** Back them up first. Your selected source folder does not contain the saves created by this port.
+> Both variants share /sdcard/New Vegas including saves, settings and logs. Run one at a time. Uninstalling leaves this folder in place. Keep backups. Before upgrading older private installations, export saves and copy them into the shared folder. Private data is not automatically migrated.
 
 | Contents | Path inside the app |
 |---|---|
-| Saves | `files/game/port/save/Documents/My Games/FalloutNV/Saves/` |
-| Graphics preferences | `files/game/port/save/Documents/My Games/FalloutNV/FalloutPrefs.ini` |
-| Latest game log | `files/game/port/log.txt` |
-| Previous game log | `files/game/port/log.previous.txt` |
-| Optional DXVK configuration | `files/game/dxvk.conf` |
+| Saves | `/sdcard/New Vegas/port/save/Documents/My Games/FalloutNV/Saves/` |
+| Graphics preferences | `/sdcard/New Vegas/port/save/Documents/My Games/FalloutNV/FalloutPrefs.ini` |
+| Latest game log | `/sdcard/New Vegas/port/log.txt` |
+| Previous game log | `/sdcard/New Vegas/port/log.previous.txt` |
+| Archived native crash logs | `/sdcard/New Vegas/port/diagnostics/crashes/crash-00.log` through `crash-09.log` |
+| Optional DXVK configuration | `/sdcard/New Vegas/dxvk.conf` |
+
+On startup, the runtime checks the final 16 KiB of the previous log for a native crash marker. It saves the last 10 MiB of a matching log and replaces the oldest report when all ten slots are occupied. Sort by modification time. Until the next launch, the most recent crash remains in the current game log. Android process kills without a crash marker are excluded. The external Pixel sensor CSV is separate.
 
 ### Back up saves before updating
 
@@ -161,7 +194,7 @@ $backup = ".work/saves-$(Get-Date -Format yyyyMMdd-HHmmss).tar"
 import subprocess
 import sys
 
-command = "run-as local.fnv.runtime tar -C files/game/port/save -cf - Documents"
+command = "tar -C '/sdcard/New Vegas/port/save' -cf - Documents"
 with open(sys.argv[1], "xb") as archive:
     subprocess.run(["adb", "exec-out", command], stdout=archive, check=True)
 '@ | python - $backup
@@ -174,12 +207,12 @@ tar.exe -tf $backup
 Collect the log before starting another session. This command displays the last 100 lines from the debug build.
 
 ```powershell
-adb shell run-as local.fnv.runtime tail -n 100 files/game/port/log.txt
+adb shell "tail -n 100 '/sdcard/New Vegas/port/log.txt'"
 ```
 
 For a bug report, include the device, GPU, Android version, build commit, steps to reproduce and relevant log lines. Remove personal information before sharing.
 
-For diagnostic runs, the runtime recognizes these empty files in the app’s private `files/game/port/save/` directory. Restart the game after changing them.
+For diagnostic runs, the runtime recognizes these empty files in the shared `/sdcard/New Vegas/port/save/` directory. Restart the game after changing them.
 
 | File | Effect |
 |---|---|
@@ -211,6 +244,21 @@ The runtime verified the 4–7 mask at startup. Android later reported 0–7 as 
 
 ### Optional diagnostics
 
+To resolve native runtime logs locally, point the offline reporter at a separate
+[fnv_decomp checkout](https://github.com/momusdigital/fnv_decomp) for Steam 1.4.0.525.
+Use Python 3.10 or later. The optional generated tables identify DLLs and should
+come from the same build as the logs.
+
+```powershell
+python -B tools/crash_report.py --decomp ../fnv_decomp --generated .work/gen --out .work/report .work/logs
+```
+
+The input can be individual log files or directories containing .log and .txt files.
+The report writes crashes.md and crashes.json, including links to local source markers.
+It groups by first recompiled frame, which can be a caller of the faulting native code.
+The saved ARM64 link register is excluded from that grouping. Keep raw logs and reports
+private since they can contain local paths and memory contents.
+
 After a native build, run either [queue tracing](tools/queue-trace/instrument.py) or [cell timing](tools/cell-trace/instrument.py) on the generated sources. Use `-CpuMode Default` for cell timing so frame gap reports are enabled. For example, to collect both traces with the standard SDK path, run these commands before packaging.
 
 ```powershell
@@ -220,7 +268,7 @@ python -B tools/cell-trace/instrument.py .work/gen
 .\startup\package.ps1 -Jdk $jdk
 ```
 
-Look for `cell-time`, `area-time`, `cell-work` and `frame-gap` in `files/game/port/log.txt`. Timings can overlap across threads. Queue tracing records recent events and anomaly snapshots in `files/game/port/queue-trace.bin`. Use the [decoder](tools/queue-trace/decode.py) on a binary copy with `python -B tools/queue-trace/decode.py queue-trace.bin -o queue.csv`. Run each instrument command again with `--remove` before regenerating sources or switching build modes, then rebuild and repackage.
+Look for `cell-time`, `area-time`, `cell-work` and `frame-gap` in `/sdcard/New Vegas/port/log.txt`. Timings can overlap across threads. Queue tracing records recent events and anomaly snapshots in `/sdcard/New Vegas/port/queue-trace.bin`. Use the [decoder](tools/queue-trace/decode.py) on a binary copy with `python -B tools/queue-trace/decode.py queue-trace.bin -o queue.csv`. Run each instrument command again with `--remove` before regenerating sources or switching build modes, then rebuild and repackage.
 
 ### Regression checks
 

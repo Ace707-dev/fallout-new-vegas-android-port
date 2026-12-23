@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Vegas · Mapa de funciones</title>
+<style>
+*{box-sizing:border-box}body{background:#101819;color:#e0e9e7;margin:auto;padding:3vw;max-width:1550px;font:15px/1.55 system-ui}
+h1,h2{line-height:1.2;overflow-wrap:anywhere}h3,small,code{color:#84dbbd}h3{font-size:14px;margin:22px 0 5px}small{letter-spacing:2px}
+input,select,button,aside{background:#192626;border:1px solid #354644;color:inherit;padding:10px;border-radius:6px;font:inherit;max-width:100%}
+button,a{color:#99e3cd;cursor:pointer}a{text-decoration:none;overflow-wrap:anywhere}button:disabled{opacity:.35}
+nav{display:flex;gap:8px;flex-wrap:wrap}input{flex:1;min-width:220px}main{display:grid;grid-template-columns:1.5fr 1fr;gap:22px;margin-top:20px}
+aside{padding:20px;overflow-wrap:anywhere}section,aside{max-height:72vh;overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+td,th{padding:9px;border-bottom:1px solid #334442}td:nth-child(2){overflow-wrap:anywhere}th{position:sticky;top:0;background:#223433}
+tr:hover,.current{background:#263c36}summary{cursor:pointer;color:#97dcb9}p{color:#b3c4c0}details{margin-top:14px}
+@media(max-width:900px){main{display:block}section{max-height:40vh}aside{margin-top:15px;max-height:none}}
+</style>
+<small>NEW VEGAS / ANDROID · 1.4.0.525</small><h1>Mapa de funciones</h1>
+<nav><input id="search" placeholder="Nombre, dirección o archivo" aria-label="Buscar"><select id="status" aria-label="Estado"></select><select id="cost" aria-label="Complejidad"></select><select id="system" aria-label="Subsistema"></select>
+<select id="filter" aria-label="Evidencia"><option value="">Toda la evidencia</option><option value="21">En pila de cierre</option><option value="22">Primera en pila</option><option value="23">Perfil de CPU</option><option value="25">Contadores</option></select>
+<button id="reset">Limpiar</button></nav>
+<p><button id="back">←</button> <span id="count"></span> <button id="next">→</button></p>
+<main><section id="list"><table><thead><tr><th>Dirección</th><th>Función</th><th>Estado</th><th>Pilas</th></tr></thead><tbody id="results"></tbody></table></section><aside id="card"></aside></main>
+<p>Las flechas del navegador recorren la selección. El grafo muestra destinos conocidos dentro del mapa. La complejidad es estructural. Aparecer en una pila no demuestra causalidad.</p>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const [rows,out,notes]=JSON.parse($('data').textContent);
+const index=new Map(rows.map(r=>[r[0],r])), incoming={};
+for(const [a,targets] of Object.entries(out)) for(const b of targets)(incoming[b]??=[]).push(+a);
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const link=a=>'<a href="#'+index.get(a)[1]+'">'+index.get(a)[1]+' · '+esc(index.get(a)[3])+'</a>';
+const menus=[['status',17,'Estado'],['cost',16,'Complejidad'],['system',4,'Subsistema']];
+for(const [id,i,title] of menus){
+ $(id).add(new Option(title,''));
+ for(const item of [...new Set(rows.map(r=>r[i]))].sort())$(id).add(new Option(item,item));
+}
+let found=rows,start=0;
+function search(){
+ const term=$('search').value.trim().toLowerCase().replace(/^(0x|f_)(?=[a-f0-9]+$)/,'');
+ const field=$('filter').value,filters=menus.map(([id,i])=>[i,$(id).value]);
+ found=rows.filter(r=>(!field||r[field])&&filters.every(([i,v])=>!v||r[i]===v)&&
+ (!term||[1,3,5,9].some(i=>r[i]?.toLowerCase().includes(term))));
+ start=0;render();
+}
+function render(){
+ const a=parseInt(location.hash.slice(1),16);
+ $('results').innerHTML=found.slice(start,start+60).map(r=>'<tr class="'+(r[0]===a?'current':'')+'"><td><a href="#'+r[1]+'">'+r[1]+'</a></td><td><a href="#'+r[1]+'">'+esc(r[3])+'</a></td><td>'+esc(r[17])+'</td><td>'+r[21]+'</td></tr>').join('');
+ $('count').textContent=(found.length?start+1:0)+'–'+Math.min(start+60,found.length)+' de '+found.length;
+ $('back').disabled=!start;$('next').disabled=start+60>=found.length;
+}
+function detail(){
+ const a=parseInt(location.hash.slice(1)||'B9DAE0',16),r=index.get(a);
+ render();
+ if(!r){$('card').textContent='Dirección fuera del mapa';return}
+ const group=(title,items)=>'<details '+(items.length<=10?'open':'')+'><summary>'+title+' ('+items.length+')</summary>'+items.join('<br>')+'</details>';
+ $('card').innerHTML='<code>'+r[1]+' / '+esc(r[4])+'</code><h2>'+esc(r[3])+'</h2>'+
+ [r[17],r[18],r[19]].filter(Boolean).map(esc).join(' · ')+
+ '<h3>Ubicación</h3>'+esc(r[5]||'Sin fuente asociada')+(r[6]?' L'+r[6]:'')+' · '+esc(r[7])+'<br>'+esc(r[9])+' L'+r[10]+
+ '<h3>Complejidad '+esc(r[16])+'</h3>'+r[11]+' líneas · '+r[12]+' ramas · '+r[13]+' llamadas con destino fijo · '+r[14]+' indirectas'+
+ '<h3>Historial</h3>'+r[21]+' pilas · '+r[22]+' como primera función · '+r[25]+' ventanas'+
+ group('Recibe llamadas de',(incoming[a]||[]).map(link))+group('Llama a',(out[a]||[]).map(link))+group('Evidencia',(notes[a]||[]).map(esc));
+ $('card').scrollTop=0;
+}
+$('back').onclick=()=>{start-=60;render();$('list').scrollTop=0};
+$('next').onclick=()=>{start+=60;render();$('list').scrollTop=0};
+$('reset').onclick=()=>{for(const e of document.querySelectorAll('input,select'))e.value='';search()};
+for(const e of document.querySelectorAll('input,select'))e.oninput=search;
+window.onhashchange=detail;
+detail();
+</script></html>

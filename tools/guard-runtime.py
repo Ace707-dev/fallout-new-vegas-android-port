@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import re
 from pathlib import Path
 
 
@@ -263,7 +264,12 @@ def patch_function(parser, sources, symbol, before, after, destination, legacy=N
     code = original.replace(newline, b"\n")
     if code.count(destination) != 1:
         parser.error(f"the expected destination is missing or ambiguous in {source.name}")
-    if code.count(after) == 1:
+    # Optional A/B instrumentation inserts observations inside the texture
+    # guards. Ignore only those standalone calls when checking idempotence.
+    checked = code
+    if b"nv_trace_node(" in code and b"B6D" in after:
+        checked = re.sub(rb"(?m)^ +nv_trace_node\([^\n]+\);\n", b"", code)
+    if checked.count(after) == 1:
         print(f"Runtime guard is already present in {source.name}.")
         return
     if legacy is not None and code.count(legacy) == 1:
@@ -276,6 +282,53 @@ def patch_function(parser, sources, symbol, before, after, destination, legacy=N
     temporary.write_bytes(updated.replace(b"\n", newline))
     temporary.replace(source)
     print(f"Applied runtime guard in {source.name}.")
+
+
+def guard_shader_lights(folder):
+    """Keep the count and iterator predicates in sync for the verified build."""
+    path = folder / "exe_40.c"
+    raw = path.read_bytes()
+    nl = b"\r\n" if b"\r\n" in raw else b"\n"
+    s = raw.replace(nl,b"\n").decode()
+    for fn,site,container,light,skip in (
+        ("B70590","B705BA","eax","edx","B705C6"),
+        ("B70590","B705E5","eax","edx","B705F1"),
+        ("B70600","B70632","eax","edx","B70645"),
+        ("B70600","B70664","eax","edx","B70677"),
+        ("B70680","B706B2","eax","edi","B706BD"),
+        ("B70680","B706E1","eax","ecx","B706EC"),
+        ("B70700","B70732","eax","edi","B70745"),
+        ("B70700","B70769","eax","ecx","B7077C"),
+        ("B70790","B707B9","edx","edx","B707C6"),
+        ("B707D0","B707F9","ecx","esi","B7080F"),
+    ):
+        start = s.index('void f_'+fn+'(CPU *c) {')
+        end = s.index('\n}',start)
+        old = f'L_{site}:\n    {light} = (uint32_t)(TL32((uint32_t)({container} + 0xF8u)));\n'
+        new = f'''L_{site}:
+    {{
+        uint32_t nv_light_entry = {container};
+        {light} = (uint32_t)(TL32((uint32_t)(nv_light_entry + 0xF8u)));
+        if ({light} < 0x10000u || {light} > UINT32_MAX - 0x30u) {{
+            static unsigned reports;
+            unsigned n = __atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED);
+            if (n < 8u || !(n & (n+1u)))
+                LOG("nv-light site={site} owner=%08x entry=%08x light=%08x caller=%08x count=%u",
+                    c->r[1], nv_light_entry, {light}, M32(c->r[4]), n+1u);
+            goto L_{skip};
+        }}
+    }}
+'''
+        if new in s[start:end]:
+            continue
+        if s.count(old,start,end)!=1 or f'L_{skip}:\n' not in s[start:end]:
+            raise ValueError(f"unexpected shader light loop at {site}")
+        s = s[:start]+s[start:end].replace(old,new)+s[end:]
+    result=s.encode().replace(b"\n",nl)
+    if result!=raw:
+        tmp=path.with_suffix('.lights.tmp')
+        tmp.write_bytes(result)
+        tmp.replace(path)
 
 
 def main():
@@ -306,13 +359,19 @@ def main():
     list_pop = b"void f_7B5390(CPU *c) {"
     list_read = b"void f_A07580(CPU *c) {"
     list_drain = b"void f_A04200(CPU *c) {"
+    record_copy = b"void f_ADAD80(CPU *c) {"
+    node_search = b"void f_B6D5E0(CPU *c) {"
+    transforms = b"void f_C79680(CPU *c) {"
+    resize = b"void f_AA4150(CPU *c) {"
+    reconnect = b"void f_6C3BA0(CPU *c) {"
+    prop = b"void f_A59D30(CPU *c) {"
     sources = []
     for source in args.generated_dir.glob("exe_[0-9][0-9].c"):
         original = source.read_bytes()
         if any(symbol in original for symbol in
-               (media, dependencies, transition, cleanup, outdoor, outdoor_reference, outdoor_release, exterior_draw,
+               (media, dependencies, transition, cleanup, outdoor, outdoor_reference, outdoor_release, exterior_draw, reconnect,
                 load_object, load_descriptor, scene_update, scene_lookup, candidate_search, queue_cleanup, release_array,
-                list_pop, list_read, list_drain)):
+                list_pop, list_read, list_drain, record_copy, node_search, transforms, resize, prop)):
             sources.append((source, original))
 
     patch_function(parser, sources, media, FAILURE + FALLTHROUGH, GUARDED + FALLTHROUGH, CLEANUP)
@@ -516,6 +575,87 @@ def main():
         fresh = [(p, p.read_bytes()) for p, orig in sources if symbol in orig]
         patch_function(parser, fresh, symbol, old, new, label)
 
+    # NiAVObject property lookup. The next list node is already in ESI.
+    # Continue the original search without pushing a guest return address.
+    list_patch(prop, prop, b'#include "rt.h"\n' + prop, b"L_A59D6C:\n")
+    prop_read = b"""L_A59D5C:
+    eax = (uint32_t)(TL32((uint32_t)(edi)));
+    edx = (uint32_t)(TL32((uint32_t)(eax + 0x8Cu)));
+    ecx = (uint32_t)(edi);
+"""
+    prop_checked = br"""L_A59D5C:
+    eax = edx = 0;
+    if (edi >= 0x10000u && edi <= 0xfffffffcu && !(edi & 3u)) {
+        eax = TL32(edi);
+        if (eax >= 0x10000u && eax <= 0xffffff70u && !(eax & 3u))
+            edx = TL32(eax + 0x8cu);
+    }
+    if (!edx || !rt_is_callable(edx)) {
+        static unsigned invalid_property_reports;
+        unsigned n = __atomic_add_fetch(&invalid_property_reports, 1u, __ATOMIC_RELAXED);
+        if (n <= 4 || !(n & (n - 1u)))
+            fprintf(stderr, "FNVProperty: skip #%u type=%u object=%08x table=%08x target=%08x\n",
+                    n, ebx, edi, eax, edx);
+        goto L_A59D6C;
+    }
+    ecx = (uint32_t)(edi);
+"""
+    list_patch(prop, prop_read, prop_checked, b"L_A59D6C:\n")
+
+    # Tile::UpdateTile holds the menu lock. Reject a bad model before switching
+    # render heaps. The normal unlock epilogue also restores FS and returns false.
+    tile = b"void f_A04640(CPU *c) {"
+    delete = b"void f_A08A20(CPU *c) {"
+    tile_helpers = b"""/* NV_TILE_MODEL: samples are observations, not object identities. */
+static int nv_tile_invalid(uint32_t p) {
+    return p && (p < 0x10000u || p > UINT32_MAX - 0x1bu);
+}
+static void nv_tile_observe(uint32_t owner, uint32_t model, uint32_t site, uint32_t caller) {
+    struct sample { uint32_t owner, model, site; };
+    static __thread struct sample history[256];
+    static unsigned reports;
+    struct sample *prev = &history[((owner >> 3) ^ (owner >> 12)) & 255u];
+    if (nv_tile_invalid(model)) {
+        unsigned n = __atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED);
+        if (n < 16u || !(n & (n-1u))) {
+            LOG("tile-model site=%08x owner=%08x model=%08x flags=%08x vtbl=%08x caller=%08x matched=%u prior=%08x prior_site=%08x count=%u",
+                site, owner, model, TL32(owner+0x30u), TL32(owner), caller,
+                (unsigned)(prev->owner==owner), prev->model, prev->site, n+1u);
+        }
+        return;
+    }
+    *prev = (struct sample){owner, model, site};
+}
+"""
+    list_patch(tile, tile + b"\n", tile_helpers + tile + b"\n", b"L_A04640:\n")
+    entry = b"L_A04694:\n"
+    list_patch(tile, entry, entry + b"""    {
+        uint32_t model = TL32(eax + 0x2cu);
+        nv_tile_observe(eax, model, 0xA04694u, M32(ebp+4u));
+        if (nv_tile_invalid(model)) goto L_A06DA7;
+    }
+""", b"L_A04640:\n")
+    # A direct call may bypass UpdateTile. Check the saved pointer itself.
+    saved = b"""    M32((uint32_t)(ebp + 0xFFFFFFECu)) = (uint32_t)(edx);
+    (void)sub32(M32((uint32_t)(ebp + 0xFFFFFFECu)), (uint32_t)0x0u, &f);
+    if (!f.zf) goto L_A08A62;
+"""
+    list_patch(delete, saved, b"""    nv_tile_observe(eax, edx, 0xA08A20u, M32(ebp+4u));
+    if (nv_tile_invalid(edx)) goto L_A08B0A;
+""" + saved, b"L_A08B0A:\n")
+    # Observe the result of the virtual model callback, including replacement.
+    callback = b"""    (void)logic32((uint32_t)(eax & eax), &f);
+    if (f.zf) goto L_A0475C;
+    goto L_A04709;
+"""
+    list_patch(tile, callback, b"""    {
+        uint32_t owner = M32(ebp-0x3e8u);
+        uint32_t model = TL32(owner+0x2cu);
+        nv_tile_observe(owner, model, 0xA04705u, M32(ebp+4u));
+        if (nv_tile_invalid(model)) goto L_A06D43;
+    }
+""" + callback, b"L_A0475C:\n")
+
     list_patch(list_pop, prelude, b'#include "rt.h"\n' + prelude, b"L_7B5390:\n")
     load = b"""    M32((uint32_t)(ebp + 0xFFFFFFF8u)) = (uint32_t)(ecx);
     edx = (uint32_t)(M32((uint32_t)(ebp + 0xFFFFFFF4u)));
@@ -565,6 +705,256 @@ def main():
 """
     list_patch(list_drain, drain, drain + b"    if (!eax && !TL32(0x11F3318u)) goto L_A04373;\n",
                b"L_A04373:\n")
+
+    # ADADDE retains record->ref and ADAEDB later releases that same field.
+    # Normalize only protected-page references before either operation.
+    list_patch(record_copy, prelude, b'#include "rt.h"\n' + prelude, b"L_ADAD80:\n")
+    copy = b"""    { uint32_t v_ = edx; esp -= 4; M32(esp) = v_; }
+    ecx = (uint32_t)((uint32_t)(ebp + 0xFFFFFFF0u));
+    esp -= 4; M32(esp) = 0xADADDEu; SPILL(); f_6E5CC0(c); RELOAD();
+"""
+    normalize = b"""    {
+        uint32_t ref = TL32(edx);
+        if (ref && ref < 0x10000u && !(edx & 3u) &&
+            __atomic_compare_exchange_n((uint32_t *)(MEM + edx), &ref, 0u, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            static unsigned reports;
+            if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+                LOG("record-ref ADAD80: record=%08x invalid=%08x ret=%08x",
+                    edx - 0x10u, ref, M32(ebp + 4u));
+        }
+    }
+"""
+    list_patch(record_copy, copy, normalize + copy, b"L_ADAE55:\n")
+
+    # A low payload (observed 1) cannot be dereferenced. Follow the original
+    # non-match branch without unlinking the node or modifying its payload.
+    list_patch(node_search, prelude, b'#include "rt.h"\n' + prelude, b"L_B6D5E0:\n")
+    payload = b"""L_B6D73E:
+    esi = (uint32_t)(TL32((uint32_t)(edi + 0x8u)));
+"""
+    skip = b"""    if (esi < 0x10000u) {
+        static unsigned reports;
+        if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+            LOG("node-skip B6D73E: owner=%08x node=%08x payload=%08x", ebx, edi, esi);
+        goto L_B6D815;
+    }
+"""
+    list_patch(node_search, payload, payload + skip,
+               b"L_B6D815:\n    edi = (uint32_t)(TL32((uint32_t)(edi)));\n")
+
+    # B6DA10 transfers payloads from owner+84 to owner+78. Remember the
+    # latest insertion at each hashed node address without retaining objects.
+    history = b"""static uint64_t nv_recent_nodes[4096];
+static inline unsigned nv_node_slot(uint32_t node) {
+    return ((node >> 2) * 2654435761u) >> 20;
+}
+
+"""
+    list_patch(node_search, node_search, history + node_search, b"L_B6D5E0:\n")
+    source = b"""L_B6DC65:
+    ecx = (uint32_t)(TL32((uint32_t)(eax + 0x8u)));
+"""
+    list_patch(node_search, source, source + b"""    if (ecx < 0x10000u) {
+        static unsigned reports;
+        if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+            LOG("node-transfer B6DC65: owner=%08x node=%08x payload=%08x", edi, eax, ecx);
+        goto L_B6DC70;
+    }
+""", b"L_B6DC70:\n")
+    append = b"    esp -= 4; M32(esp) = 0xB6DC99u; SPILL(); f_B58570(c); RELOAD();\n"
+    list_patch(node_search, append, append + b"""    __atomic_store_n(&nv_recent_nodes[nv_node_slot(eax)],
+        ((uint64_t)eax << 32) | M32(esp + 0x34u), __ATOMIC_RELAXED);
+""", b"L_B6DC8C:\n")
+    visit = b"""L_B6DD12:
+    (void)sub8(M8((uint32_t)(esp + 0x18u)), (uint8_t)0x0u, &f);
+    esi = (uint32_t)(TL32((uint32_t)(eax + 0x8u)));
+"""
+    # Preserve the normal next-node path, including the iterator stack slot.
+    list_patch(node_search, visit, visit + b"""    if (esi < 0x10000u) {
+        static unsigned reports;
+        if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 32u) {
+            uint64_t old = __atomic_load_n(&nv_recent_nodes[nv_node_slot(eax)], __ATOMIC_RELAXED);
+            LOG("node-skip B6DD12: owner=%08x node=%08x payload=%08x matched=%u last_input=%08x",
+                ebp - 0x78u, eax, esi, (unsigned)((old >> 32) == eax), (uint32_t)old);
+        }
+        goto L_B6DD69;
+    }
+""", b"L_B6DD69:\n    eax = (uint32_t)(TL32((uint32_t)(eax)));\n")
+
+    # A missing object must not turn into a matrix at address 0x34.
+    # Mirror the C799AA cursor updates without writing a transform or its flags.
+    list_patch(transforms, prelude, b'#include "rt.h"\n' + prelude, b"L_C79680:\n")
+    entry = b"""L_C796E0:
+    eax = (uint32_t)(TL32((uint32_t)(esi + 0xA4u)));
+    ecx = (uint32_t)(TL32((uint32_t)(ebx + eax)));
+"""
+    offset = b"    ecx = (uint32_t)(add32(ecx, (uint32_t)0x34u, &f));\n"
+    missing = b"""    if (!ecx) {
+        static unsigned reports;
+        if (__atomic_fetch_add(&reports, 1u, __ATOMIC_RELAXED) < 8u)
+            LOG("transform-skip C796E0: owner=%08x table=%08x index=%u count=%u",
+                esi, eax, ebx / 4u, M32(esp + 0x38u));
+        M32(esp + 0x1Cu) += 1u;
+        M32(esp + 0x20u) += 0x30u;
+        ebx += 4u;
+        M32(esp + 0x2Cu) = ebx;
+        M32(esp + 0x24u) = sub32(M32(esp + 0x24u), 1u, &f);
+        if (!f.zf) goto L_C796E0;
+        goto L_C799FB;
+    }
+"""
+    # All three sites live in the same generated unit in the verified build.
+    helpers = b"""#ifdef LB_NV_TRANSFORM_TRACE
+#include <time.h>
+#include <unistd.h>
+static uint64_t nv_pose_time(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec;
+}
+#endif
+static inline uint32_t nv_pose_target(uint32_t owner, uint32_t index, uint32_t expected, unsigned site) {
+    uint32_t size = TL32(owner + 0xA8u);
+    uint32_t capacity = TL32(owner + 0xACu);
+    uint32_t table = TL32(owner + 0xA4u);
+    uint32_t value = 0;
+    const char *reason;
+    if (index >= size) reason = "length";
+    else if (index >= capacity) reason = "capacity";
+    else if (table < 0x10000u || (table & 3u) || index > (UINT32_MAX - table) / 4u)
+        reason = "table";
+    else {
+        value = __atomic_load_n((uint32_t *)(MEM + table + 4u * index), __ATOMIC_ACQUIRE);
+        if (value >= 0x10000u && value <= UINT32_MAX - 0x63u) return value;
+        reason = value ? "invalid" : "null";
+    }
+#ifdef LB_NV_TRANSFORM_TRACE
+    // Suppress identical consecutive misses per slot on this thread.
+    static _Thread_local struct { uint32_t owner, table, size, cap, value, index, expected; } seen[2][64];
+    __typeof__(seen[0][0]) *last = &seen[site][index % 64];
+    if (last->owner != owner || last->table != table || last->size != size ||
+        last->cap != capacity || last->value != value || last->index != index || last->expected != expected) {
+        *last = (__typeof__(*last)){owner, table, size, capacity, value, index, expected};
+        static unsigned misses;
+        if (__atomic_fetch_add(&misses, 1u, __ATOMIC_RELAXED) < 2048u)
+            LOG("pose-miss ns=%llu tid=%d site=%s owner=%08x table=%08x index=%u expected=%u size=%u cap=%u value=%08x reason=%s",
+                (unsigned long long)nv_pose_time(), (int)gettid(), site ? "C79AB9" : "C796E0",
+                owner, table, index, expected, size, capacity, value, reason);
+    }
+#endif
+    return 0;
+}
+
+"""
+    list_patch(transforms, transforms, helpers + transforms, b"L_C79680:\n")
+    checked = b"""L_C796E0:
+    ecx = nv_pose_target(esi, ebx / 4u, M32(esp + 0x38u), 0);
+    if (!ecx) {
+""" + missing[missing.index(b"        M32(esp + 0x1Cu)"):]
+    patch_function(parser, [(p, p.read_bytes()) for p, orig in sources if transforms in orig],
+                   transforms, entry + offset, checked + offset,
+                   b"L_C799FB:\n    edi = (uint32_t)(M32((uint32_t)(esp + 0x38u)));\n",
+                   legacy=entry + missing + offset)
+
+    target = b"""L_C79AB9:
+    eax = (uint32_t)(TL32((uint32_t)(esi + 0xA4u)));
+    edx = (uint32_t)(TL32((uint32_t)(eax + ecx*4)));
+"""
+    list_patch(transforms, target, b"""L_C79AB9:
+    edx = nv_pose_target(esi, ecx, M32(esp + 0x20u), 1);
+""", b"L_C79A50:\n")
+    # Finish internal pose processing, then bypass only the external writeback.
+    write = b"L_C79CB4:\n"
+    list_patch(transforms, write, write + b"    if (!M32(esp + 0x18u)) goto L_C79D2A;\n",
+               b"L_C79D2A:\n")
+    insert = b"""    esp -= 4; M32(esp) = 0xC7B5BDu; SPILL(); f_761540(c); RELOAD();
+    edx = (uint32_t)(TL32((uint32_t)(ebx + 0x4u)));
+"""
+    store = b"    TS32((uint32_t)(edx + eax*4), (uint32_t)(esi));\n"
+    publish = b"""    {
+#ifdef LB_NV_TRANSFORM_TRACE
+        uint64_t reserved = nv_pose_time();
+#endif
+        __atomic_store_n((uint32_t *)(MEM + (uint32_t)(edx + eax*4)), esi, __ATOMIC_RELEASE);
+#ifdef LB_NV_TRANSFORM_TRACE
+        uint64_t written = nv_pose_time();
+        static unsigned entries;
+        unsigned seq = __atomic_fetch_add(&entries, 1u, __ATOMIC_RELAXED);
+        if (seq < 8192u)
+            LOG("pose-add reserved=%llu written=%llu tid=%d owner=%08x table=%08x index=%u size=%u cap=%u value=%08x",
+                (unsigned long long)reserved, (unsigned long long)written, (int)gettid(),
+                ebx - 0xA0u, edx, eax, TL32(ebx + 8u), TL32(ebx + 12u), esi);
+        else if (seq == 8192u) LOG("pose-add trace limit reached");
+#endif
+    }
+"""
+    list_patch(transforms, insert + store, insert + publish, b"L_C7B4F0:\n")
+
+    # Only trace reallocations of the active pose table on this thread.
+    # No heap calls or log writes while the allocator holds the old buffer.
+    trace = b"""#ifdef LB_NV_TRANSFORM_TRACE
+_Thread_local uint32_t nv_pose_copy[5]; /* old table, usable, copied, dst[2], dst[3] */
+#endif
+"""
+    list_patch(resize, resize, trace + resize, b"L_AA4150:\n")
+    size_call = b"    esp -= 4; M32(esp) = 0xAA416Cu; SPILL(); f_AA44C0(c); RELOAD();\n"
+    list_patch(resize, size_call, size_call + b"""#ifdef LB_NV_TRANSFORM_TRACE
+    if (nv_pose_copy[0] && nv_pose_copy[0] == M32(ebp + 8u)) nv_pose_copy[1] = eax;
+#endif
+""", b"L_AA4192:\n")
+    copy_call = b"    esp -= 4; M32(esp) = 0xAA41A3u; SPILL(); f_EC44D0(c); RELOAD();\n"
+    list_patch(resize, copy_call, copy_call + b"""#ifdef LB_NV_TRANSFORM_TRACE
+    if (nv_pose_copy[0] && nv_pose_copy[0] == M32(ebp + 8u)) {
+        uint32_t dst = M32(esp);
+        nv_pose_copy[2] = M32(esp + 8u);
+        if (dst && nv_pose_copy[2] >= 16u) {
+            nv_pose_copy[3] = TL32(dst + 8u);
+            nv_pose_copy[4] = TL32(dst + 12u);
+        }
+    }
+#endif
+""", b"L_AA41D3:\n")
+    start = b"""#ifdef LB_NV_TRANSFORM_TRACE
+    {
+        extern _Thread_local uint32_t nv_pose_copy[5];
+        uint32_t old = TL32(ebx + 4u), used = TL32(ebx + 8u), cap = TL32(ebx + 12u);
+        uint32_t prior2 = 0, prior3 = 0;
+        if (old && used >= 4u && cap >= used) {
+            prior2 = TL32(old + 8u);
+            prior3 = TL32(old + 12u);
+        }
+        nv_pose_copy[0] = used && used == cap ? old : 0;
+        nv_pose_copy[1] = nv_pose_copy[2] = UINT32_MAX;
+        nv_pose_copy[3] = nv_pose_copy[4] = 0;
+#endif
+"""
+    end = b"""#ifdef LB_NV_TRANSFORM_TRACE
+        nv_pose_copy[0] = 0;
+        static unsigned samples;
+        if (edx && eax >= 3u && eax < TL32(ebx + 12u) &&
+            __atomic_fetch_add(&samples, 1u, __ATOMIC_RELAXED) < 8192u)
+            LOG("pose-step ns=%llu tid=%d owner=%08x index=%u old=%08x new=%08x used=%u cap=%u before=%08x,%08x usable=%d copied=%d immediate=%08x,%08x after=%08x,%08x",
+                (unsigned long long)nv_pose_time(), (int)gettid(), ebx - 0xA0u, eax, old, edx,
+                used, cap, prior2, prior3, (int)nv_pose_copy[1], (int)nv_pose_copy[2],
+                nv_pose_copy[3], nv_pose_copy[4], TL32(edx + 8u), TL32(edx + 12u));
+    }
+#endif
+"""
+    list_patch(transforms, insert + publish, start + insert + publish + end, b"L_C7B4F0:\n")
+    guard_shader_lights(args.generated_dir)
+    # ReconnectPortals can observe a non-null sentinel while restoring the world.
+    # Skip only this portal before pushing the return address of GetTriangleCount.
+    for address, skip in (("6C3C83", "6C3C3E"), ("6C3DAF", "6C3D6A")):
+        call = f"    esp -= 4; M32(esp) = 0x{address}u; SPILL(); f_558200(c); RELOAD();".encode()
+        guard = f"""    if (ecx < 0x10000u || ecx > 0xffffffbcu) {{
+        static int reported;
+        if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
+            LOG("FNVPortal: invalid mesh=%08x site={address}", ecx);
+        goto L_{skip};
+    }}
+""".encode()
+        list_patch(reconnect, call, guard + call, f"L_{skip}:\n".encode())
 
 
 if __name__ == "__main__":

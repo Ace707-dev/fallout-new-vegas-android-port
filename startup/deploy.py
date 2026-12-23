@@ -1,4 +1,4 @@
-"""Install the debug APK and copy locally owned game files into its private directory."""
+"""Install the debug APK and copy locally owned game files into shared storage."""
 
 import argparse
 import os
@@ -8,7 +8,7 @@ import subprocess
 
 
 PACKAGE = "local.fnv.runtime"
-GAME_ROOT = "files/game"
+GAME_ROOT = "/sdcard/New Vegas"
 PREFS = GAME_ROOT + "/port/save/Documents/My Games/FalloutNV/FalloutPrefs.ini"
 
 
@@ -37,25 +37,24 @@ def main():
             parser.error(f"missing local input: {source}")
 
     def shell(script, **kwargs):
-        command = f"run-as {PACKAGE} sh -c {shlex.quote(script)}"
+        command = script
         return subprocess.run([*adb, "shell", "-T", command], check=True, **kwargs)
 
     def copy_file(source, dest):
         path = shlex.quote(dest)
         temporary = shlex.quote(dest + ".incoming")
-        with source.open("rb") as stream:
-            shell(f"cat > {temporary} && test \"$(wc -c < {temporary})\" -eq {source.stat().st_size} && "
-                  f"mv {temporary} {path}", stdin=stream)
+        subprocess.run([*adb, "push", str(source), dest + ".incoming"], check=True)
+        shell(f"test \"$(wc -c < {temporary})\" -eq {source.stat().st_size} && mv {temporary} {path}")
 
     subprocess.run([*adb, "install", "--no-incremental", "-r", str(opts.apk)], check=True)
-    shell(f"mkdir -p {GAME_ROOT}/Data")
+    shell(f"mkdir -p {shlex.quote(GAME_ROOT)}/Data")
     for name, source in game_files.items():
         copy_file(source, f"{GAME_ROOT}/{name}")
     if opts.prefs:
         prefs_dir = shlex.quote(PREFS.rsplit("/", 1)[0])
         shell(f"mkdir -p {prefs_dir}")
         exists = subprocess.run([*adb, "shell", "-T",
-                                 f"run-as {PACKAGE} test -f {shlex.quote(PREFS)}"])
+                                 f"test -f {shlex.quote(PREFS)}"])
         if exists.returncode == 1:
             copy_file(opts.prefs, PREFS)
         else:
@@ -66,15 +65,8 @@ def main():
         files = {path.relative_to(data).as_posix(): path.stat().st_size
                  for path in data.rglob("*") if path.is_file()}
         print(f"Copying {len(files)} files ({sum(files.values()) / 1e9:.2f} GB).", flush=True)
-        with subprocess.Popen(["tar.exe", "-C", str(opts.game_dir), "-cf", "-", "Data"],
-                              stdout=subprocess.PIPE) as archive:
-            try:
-                shell(f"tar -xf - -C {GAME_ROOT}", stdin=archive.stdout)
-            finally:
-                archive.stdout.close()
-            if archive.wait():
-                raise SystemExit("Could not stream the complete Data directory.")
-        listing = shell(f"find {GAME_ROOT}/Data -type f -exec stat -c '%s %n' {{}} +",
+        subprocess.run([*adb, "push", str(data) + "/.", GAME_ROOT + "/Data/"], check=True)
+        listing = shell(f"find {shlex.quote(GAME_ROOT)}/Data -type f -exec stat -c '%s %n' {{}} +",
                         capture_output=True, encoding="utf-8").stdout
         remote = {}
         for line in listing.splitlines():
@@ -85,7 +77,7 @@ def main():
             raise SystemExit(f"{len(mismatches)} Data files missing or incomplete: {mismatches[:5]}")
         print(f"Verified the sizes of all {len(files)} Data files.")
 
-    shell(f"test -s {GAME_ROOT}/Data/FalloutNV.esm")
+    shell(f"test -s {shlex.quote(GAME_ROOT)}/Data/FalloutNV.esm")
     subprocess.run([*adb, "shell", "am", "start", "-W", "-n", PACKAGE + "/.LauncherActivity"], check=True)
 
 

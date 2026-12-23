@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fnv.runtime">
-    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="29" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fnv.runtime"
+    android:versionCode="4" android:versionName="0.1.0-alpha.4">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="30" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" />
-    <application android:label="Fallout: New Vegas" android:debuggable="true"
+    <application android:requestLegacyExternalStorage="true" android:label="Fallout: New Vegas" android:debuggable="false" android:icon="@mipmap/ic_launcher"
         android:extractNativeLibs="true" android:allowBackup="false"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-        <activity android:name=".LauncherActivity" android:exported="true"
+        <activity android:name="local.fnv.runtime.LauncherActivity" android:exported="true"
             android:process=":launcher" android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>
@@ -14,7 +18,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <activity android:name=".StartupActivity" android:exported="true"
+        <activity android:name="local.fnv.runtime.StartupActivity" android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenLayout|screenSize|keyboard|keyboardHidden|navigation" />
     </application>

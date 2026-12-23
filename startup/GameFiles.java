@@ -71,6 +71,22 @@ final class GameFiles {
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
+    static void verify(File game) throws IOException {
+        List<String> absent = missing(game);
+        if (!absent.isEmpty()) throw new IOException("Falta " + absent.get(0));
+        for (String name : ROOT) checkFormat(new File(game, name), name);
+        for (String name : DATA) checkFormat(new File(new File(game, "Data"), name), name);
+        MessageDigest digest = sha256();
+        try (InputStream in = new FileInputStream(new File(game, IMAGE))) {
+            byte[] buffer = new byte[65536];
+            int bytes;
+            while ((bytes = in.read(buffer)) != -1) digest.update(buffer, 0, bytes);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
+        if (!IMAGE_SHA256.equals(hex.toString())) throw new IOException("Ejecutable incompatible.");
+    }
+
     private static void checkFormat(File file, String path) throws IOException {
         String name = path.toLowerCase(Locale.ROOT);
         String magic;

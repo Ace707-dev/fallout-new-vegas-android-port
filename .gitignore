@@ -10,6 +10,12 @@
 *.esp
 *.bik
 *.keystore
+*.jks
+*.p12
+*.pfx
+*.idsig
+*.pem
+*.key
 *.fos
 *.log
 *.tar

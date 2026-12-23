@@ -22,3 +22,5 @@ if ($LASTEXITCODE) { throw "Could not compile the guest allocator." }
 if ($LASTEXITCODE) { throw "Could not build the DirectSound test." }
 & "$bin\clang++.exe" @flags -std=c++17 -static-libstdc++ "$PSScriptRoot\com-owner-check.cpp" "$out\heap.o" '-Wl,--gc-sections' -o "$out\com-check"
 if ($LASTEXITCODE) { throw "Could not build the D3D9 test." }
+& "$bin\clang.exe" @flags "$PSScriptRoot\main-profile-check.c" '-Wl,--export-dynamic' -ldl -o "$out\main-profile-check"
+if ($LASTEXITCODE) { throw "Could not build the main thread profiling test." }
